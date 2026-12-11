@@ -95,7 +95,7 @@ export function serviceIdentity(input: Options = {}) {
   };
   return {
     app: 'magpie-fingerprint',
-    protocol: 1,
+    protocol: 2,
     version: VERSION,
     // HMAC keeps the public digest from being an offline API-key oracle while
     // preserving exact matching when the key changes.

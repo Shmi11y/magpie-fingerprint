@@ -92,6 +92,25 @@ describe('detector jobs', () => {
     const mixed = createJob(config, [model], 'b', []);
     expect(mixed.config.account).toBeUndefined();
     expect(mixed.results[1].target.account).toBe('a');
+
+    const other: Model = { ...wb, id: 'other/model', provider: 'other' };
+    const sameId = createJob(
+      {
+        ...config,
+        targets: [
+          { model: wb.id, account: '北冥' },
+          { model: other.id, account: '北冥' },
+        ],
+      },
+      [wb, other],
+      'b',
+      [{ provider: 'other', id: '北冥', name: 'Other seat' }, ...accounts],
+    );
+    expect(sameId.config.account).toBeUndefined();
+    expect(sameId.results.map((result) => result.target.accountName)).toEqual([
+      '北冥',
+      'Other seat',
+    ]);
   });
 
   test('uses per-sample endpoint and scores injected samples', async () => {

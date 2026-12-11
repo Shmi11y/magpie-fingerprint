@@ -3,11 +3,14 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, utimes } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
+import type { Job } from '../src/types';
 import { cacheFixture } from './bank-fixture';
 
 // StockRabbit's case (plugins#615): Magpie 0.1.2587, workbuddy's
 // deepseek-v4.1-flash, an account named 北冥 beside one named by its email.
 const MODEL = 'workbuddy/deepseek-v4.1-flash';
+const OTHER_MODEL = 'openai/test-model';
+const SECOND_ACCOUNT = 'seat-b@example.test';
 const config = (account: string) => ({
   targets: [{ model: MODEL, account }],
   api: 'auto',
@@ -41,17 +44,20 @@ const oldJob = {
   bank: { builtAt: 'test-snapshot', sdk: '0.2.0' },
 };
 
-test('a run pinned to 北冥 reaches Magpie and its job file names the account', async () => {
+test('single and multi-account batches send each target’s own pin and retain it in history', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'fingerprint-account-test-'));
-  const pins: string[] = [];
+  const requests: { model: string; pin: string; prompt: string }[] = [];
   const gateway = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    fetch(req) {
+    async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === '/v1/models')
         return Response.json({
-          data: [{ id: MODEL, native_endpoints: ['/v1/chat/completions'] }],
+          data: [MODEL, OTHER_MODEL].map((id) => ({
+            id,
+            native_endpoints: ['/v1/chat/completions'],
+          })),
         });
       if (url.pathname === '/v1/magpie/quotas')
         return Response.json({
@@ -61,12 +67,22 @@ test('a run pinned to 北冥 reaches Magpie and its job file names the account',
               provider: 'workbuddy',
               name: 'WorkBuddy',
               kind: 'subscription',
-              user: 'csmlovenn@gmail.com',
+              user: SECOND_ACCOUNT,
+              alias: 'Second seat',
+            },
+            {
+              provider: 'openai',
+              kind: 'subscription',
+              user: '北冥',
+              alias: 'Other provider seat',
             },
           ],
         });
       if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
-        pins.push(req.headers.get('x-magpie-account') || '');
+        const body = (await req.json()) as { model: string; messages: { content: string }[] };
+        const pin = req.headers.get('x-magpie-account') || '';
+        const prompt = body.messages.at(-1)!.content;
+        requests.push({ model: body.model, pin, prompt });
         const chunk = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`;
         return new Response(
           chunk({ choices: [{ delta: { content: '1, 2, 3' } }] }) +
@@ -113,27 +129,62 @@ test('a run pinned to 北冥 reaches Magpie and its job file names the account',
     // the account selector names the seat, not the provider
     expect(boot.accounts).toContainEqual({ provider: 'workbuddy', id: '北冥', name: '北冥' });
 
-    const created = await api('jobs', { method: 'POST', body: JSON.stringify(config('北冥')) });
-    expect(created.status).toBe(202);
-    const { id } = await created.json();
-    let job: any;
-    for (let i = 0; i < 500; i++) {
-      job = await (await api(`jobs/${id}`)).json();
-      if (!['queued', 'running'].includes(job.state)) break;
-      await Bun.sleep(10);
-    }
+    const run = async (body: object): Promise<Job> => {
+      const created = await api('jobs', { method: 'POST', body: JSON.stringify(body) });
+      expect(created.status).toBe(202);
+      let job = (await created.json()) as Job;
+      for (let i = 0; i < 500 && ['queued', 'running'].includes(job.state); i++) {
+        await Bun.sleep(10);
+        job = (await (await api(`jobs/${job.id}`)).json()) as Job;
+      }
+      // The fixture replies are deliberately too short to score with the empty bank.
+      expect(job.state).toBe('failed');
+      for (const result of job.results)
+        for (const sample of result.samples) expect(sample.error).toMatch(/Too few valid numbers/);
+      return job;
+    };
+    const job = await run(config('北冥'));
     // every sample reached Magpie, pinned to 北冥 percent-encoded
-    expect(pins).toEqual(['%E5%8C%97%E5%86%A5', '%E5%8C%97%E5%86%A5', '%E5%8C%97%E5%86%A5']);
-    expect(pins.map(decodeURIComponent)).toEqual(['北冥', '北冥', '北冥']);
-    for (const sample of job.results[0].samples)
-      expect(String(sample.error ?? '')).not.toMatch(/invalid value/i);
+    expect(requests.map(({ pin }) => pin)).toEqual(Array(3).fill('%E5%8C%97%E5%86%A5'));
+    requests.length = 0;
+    const multi = await run({
+      ...config(''),
+      targets: [
+        { model: MODEL, account: '北冥' },
+        { model: MODEL, account: 'Second seat' },
+        { model: OTHER_MODEL, account: '北冥' },
+      ],
+      targetParallel: 3,
+    });
+    const expectedTargets = [
+      { model: MODEL, account: '北冥', accountName: '北冥' },
+      { model: MODEL, account: SECOND_ACCOUNT, accountName: 'Second seat' },
+      { model: OTHER_MODEL, account: '北冥', accountName: 'Other provider seat' },
+    ];
+    expect(requests).toHaveLength(9);
+    for (const target of expectedTargets) {
+      const samples = requests.filter(
+        (request) =>
+          request.model === target.model && decodeURIComponent(request.pin) === target.account,
+      );
+      expect(samples.map((sample) => sample.prompt).sort()).toEqual(
+        multi.challenges.map((challenge) => challenge.prompt).sort(),
+      );
+    }
+    const exported = (await (await api(`jobs/${multi.id}/export`)).json()) as Job;
+    expect(exported.config.account).toBeUndefined();
+    expect(exported.results.map((result) => result.target)).toEqual(expectedTargets);
     await service.close();
     service = undefined;
-    const saved = JSON.parse(await readFile(join(dir, 'jobs', `${id}.json`), 'utf8'));
+    const saved = JSON.parse(await readFile(join(dir, 'jobs', `${job.id}.json`), 'utf8'));
     expect(saved.config.account).toBe('北冥');
     expect(saved.config.accountName).toBe('北冥');
     expect(saved.config.targets[0]).toEqual({ model: MODEL, account: '北冥', accountName: '北冥' });
     expect(saved.results[0].target).toEqual({ model: MODEL, account: '北冥', accountName: '北冥' });
+    const savedMulti = JSON.parse(
+      await readFile(join(dir, 'jobs', `${multi.id}.json`), 'utf8'),
+    ) as Job;
+    expect(savedMulti.config.targets).toEqual(expectedTargets);
   } finally {
     await service?.close();
     gateway.stop(true);

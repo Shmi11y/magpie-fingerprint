@@ -334,6 +334,26 @@ select {
 .filter-row > .app-menu {
   max-width: 145px;
 }
+.account-picker {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 9px;
+  padding: 0 12px 10px;
+  font-size: 11.5px;
+}
+.account-picker .app-menu-trigger {
+  width: 100%;
+}
+.account-picker > input,
+.account-picker > small {
+  grid-column: 2;
+  font-size: inherit;
+}
+.account-picker > small {
+  color: var(--muted);
+  line-height: 1.4;
+}
 .model-list {
   max-height: 367px;
   overflow-y: auto;
@@ -357,6 +377,27 @@ select {
 .model-row input {
   flex: none;
   margin: 0;
+}
+.selected-targets {
+  padding: 9px 12px;
+  border-top: 1px solid var(--line-2);
+}
+.selected-targets h3 {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+}
+.selected-targets ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 176px;
+  overflow-y: auto;
+}
+.selected-targets li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0;
 }
 .model-name {
   flex: 1;
@@ -471,6 +512,14 @@ select {
   gap: 8px;
   padding: 12px;
   border-top: 1px solid var(--line-2);
+}
+.preset-entry {
+  padding: 0 12px 8px;
+}
+.preset-entry small {
+  display: block;
+  margin: 4px 6px 0;
+  color: var(--muted);
 }
 .run-footer > div {
   display: flex;
@@ -835,9 +884,59 @@ pre {
   font: 10.5px/1.6 var(--code);
 }
 .history-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--muted);
   font-size: 11.5px;
   padding: 0 0 12px;
+}
+.preset-page {
+  display: grid;
+  gap: 10px;
+}
+.preset-page p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.preset-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+}
+.preset-card-header,
+.preset-actions,
+.preset-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.preset-card-header {
+  justify-content: space-between;
+}
+.preset-card-header h2 {
+  overflow-wrap: anywhere;
+}
+.preset-fields label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 130px;
+  font-size: 11.5px;
+}
+.preset-actions {
+  justify-content: flex-end;
+}
+.preset-targets {
+  margin: 0;
+  padding-left: 17px;
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.preset-error {
+  color: var(--red);
+  font-size: 11.5px;
 }
 .history-tools p {
   margin: 0;

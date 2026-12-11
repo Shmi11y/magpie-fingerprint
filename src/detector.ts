@@ -5,7 +5,18 @@ import {
   type DetectConfig,
   type Sample,
 } from '../vendor/lmfpd-sdk/index.js';
-import type { Account, Api, Challenge, Job, Model, RunConfig, Target, TargetResult } from './types.js';
+import { resolveAccount } from './accounts';
+import { MAX_TARGETS } from './types';
+import type {
+  Account,
+  Api,
+  Challenge,
+  Job,
+  Model,
+  RunConfig,
+  Target,
+  TargetResult,
+} from './types.js';
 
 const APIS: Api[] = ['responses', 'chat_completions', 'messages'];
 const SDK_VERSION = '0.2.0';
@@ -32,8 +43,12 @@ function fail(message: string): never {
 }
 
 function validate(config: RunConfig, models: Model[]): void {
-  if (!Array.isArray(config.targets) || config.targets.length < 1 || config.targets.length > 24)
-    fail('targets must contain 1 to 24 items');
+  if (
+    !Array.isArray(config.targets) ||
+    config.targets.length < 1 ||
+    config.targets.length > MAX_TARGETS
+  )
+    fail(`targets must contain 1 to ${MAX_TARGETS} items`);
   const keys = config.targets.map((target) => `${target.model}\0${target.account ?? ''}`);
   if (new Set(keys).size !== keys.length) fail('duplicate targets are not allowed');
   if (
@@ -117,11 +132,7 @@ function queuedSample(challenge: Challenge): Sample {
 function pinned(target: Target, fallback: string | undefined, model: Model, accounts: Account[]) {
   const named = target.account || fallback;
   if (!named) return { model: target.model };
-  const mine = accounts.filter((a) => a.provider === model.provider);
-  const byName = mine.filter((a) => a.name === named);
-  const hit =
-    mine.find((a) => a.id.toLowerCase() === named.toLowerCase()) ??
-    (byName.length === 1 ? byName[0] : undefined);
+  const hit = resolveAccount(accounts, model.provider, named);
   return {
     model: target.model,
     account: hit?.id ?? named,
@@ -129,12 +140,11 @@ function pinned(target: Target, fallback: string | undefined, model: Model, acco
   };
 }
 
-export function createJob(
+export function normalizeRunConfig(
   config: RunConfig,
   models: Model[],
-  builtAt: string,
   accounts: Account[] = [],
-): Job {
+): RunConfig {
   validate(config, models);
   const targets: Target[] = config.targets.map((target) =>
     pinned(
@@ -148,11 +158,18 @@ export function createJob(
   if (new Set(keys).size !== keys.length) fail('duplicate targets are not allowed');
   // the account every target is pinned to, for a reader of the job file
   // that asks which seat it measured (plugins#615)
+  const first = targets[0];
+  const firstProvider = models.find((model) => model.id === first.model)?.provider;
   const one =
-    targets[0].account !== undefined && targets.every((t) => t.account === targets[0].account)
-      ? targets[0]
+    first.account !== undefined &&
+    targets.every(
+      (target) =>
+        target.account === first.account &&
+        models.find((model) => model.id === target.model)?.provider === firstProvider,
+    )
+      ? first
       : undefined;
-  const normalizedConfig: RunConfig = {
+  return {
     targets,
     ...(one
       ? { account: one.account, ...(one.accountName ? { accountName: one.accountName } : {}) }
@@ -165,6 +182,15 @@ export function createJob(
     sampleParallel: config.sampleParallel,
     deadlineSeconds: config.deadlineSeconds,
   };
+}
+
+export function createJob(
+  config: RunConfig,
+  models: Model[],
+  builtAt: string,
+  accounts: Account[] = [],
+): Job {
+  const normalizedConfig = normalizeRunConfig(config, models, accounts);
   const challenges = generateChallenges(3);
   const results: TargetResult[] = normalizedConfig.targets.map((target, index) => {
     const model = models.find((candidate) => candidate.id === target.model)!;

@@ -1,6 +1,6 @@
 {
   "name": "magpie-fingerprint",
-  "version": "0.2.7",
+  "version": "0.2.7-multi-account.2",
   "description": "Check for suspected model substitution with numeric response fingerprints in Magpie, powered by lm-detector.",
   "type": "module",
   "license": "MIT",
@@ -77,13 +77,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/KaranocaVe/magpie-fingerprint.git"
-  },
-  "bugs": {
-    "url": "https://github.com/KaranocaVe/magpie-fingerprint/issues"
+    "url": "https://github.com/Shmi11y/magpie-fingerprint.git"
   },
   "author": "KaranocaVe (https://github.com/KaranocaVe)",
-  "homepage": "https://github.com/KaranocaVe/magpie-fingerprint#readme",
+  "homepage": "https://github.com/Shmi11y/magpie-fingerprint#readme",
   "keywords": [
     "magpie",
     "magpie-page",

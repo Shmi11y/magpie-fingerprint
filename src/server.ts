@@ -22,14 +22,18 @@ import {
   type RemoteBank,
 } from './reference-bank';
 import { serviceIdentity, VERSION } from './service-identity';
-import { createJob, runJob } from './detector';
-import { demoModels, demoHistory, demoAnalysis } from './demo';
+import { createJob, normalizeRunConfig, runJob } from './detector';
+import { nextPresetTime, presetInput, Presets } from './presets';
+import { demoModels, demoAccounts, demoHistory, demoAnalysis } from './demo';
 import type {
   Account,
   BankUpdate,
   Job,
   Model,
+  Preset,
+  PresetInput,
   Provenance,
+  RunConfig,
   TargetResult,
   RunRequest,
 } from './types';
@@ -41,6 +45,14 @@ const equal = (a: string, b: string) =>
   a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const isTerminal = (job: Job) => !['queued', 'running'].includes(job.state);
 const uuid = () => crypto.randomUUID();
+class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
 type SampleTicket = {
   job: Job;
   result: TargetResult;
@@ -57,6 +69,7 @@ export async function startServer(input: Options = {}) {
   const opt = options(input);
   const gateway = new Gateway(opt.gateway, opt.apiKey);
   const store = new Store(join(opt.dataDir, opt.demo ? 'demo-jobs' : 'jobs'));
+  const presets = new Presets(join(opt.dataDir, opt.demo ? 'demo-presets.json' : 'presets.json'));
   const token = randomBytes(32).toString('hex');
   const active = new Map<string, AbortController>();
   const tickets = new Map<string, SampleTicket>();
@@ -75,7 +88,12 @@ export async function startServer(input: Options = {}) {
     accounts: Account[] = [],
     catalogError = '';
   let closed = false,
-    creatingJob = false;
+    creatingJob = false,
+    clearingHistory = false;
+  let historyRevision = 0;
+  let scheduleTimer: ReturnType<typeof setTimeout> | undefined;
+  let scheduleAttempt: Promise<void> | undefined;
+  const busy = () => active.size > 0 || creatingJob || clearingHistory;
   let modelCount: number | undefined;
   const emit = (job: Job) => {
     for (const fn of listeners.get(job.id) || []) fn(job);
@@ -198,7 +216,7 @@ export async function startServer(input: Options = {}) {
   async function catalog() {
     if (opt.demo) {
       models = demoModels;
-      accounts = [];
+      accounts = demoAccounts;
       return { models, accounts };
     }
     try {
@@ -486,7 +504,9 @@ export async function startServer(input: Options = {}) {
             );
             if (entry?.used) await Promise.race([entry.done, Bun.sleep(3500)]);
           },
-          onUpdate: () => persist(job),
+          onUpdate: () => {
+            if (!isTerminal(job)) return persist(job);
+          },
         });
       }
     } catch (e) {
@@ -495,7 +515,6 @@ export async function startServer(input: Options = {}) {
       job.finishedAt = new Date().toISOString();
     } finally {
       clearTimeout(timer);
-      active.delete(job.id);
       if (controller.signal.aborted && !job.error)
         job.error = errorText(controller.signal.reason || 'Cancelled');
       for (const [id, t] of tickets)
@@ -508,8 +527,122 @@ export async function startServer(input: Options = {}) {
           r.state = 'cancelled';
           r.analysis = null;
         }
+      // Publish completion after releasing the run, and queue its final write
+      // before a new batch or a history deletion can touch the store.
+      active.delete(job.id);
+      historyRevision++;
       await persist(job);
     }
+  }
+
+  async function queueJob(
+    config: RunConfig,
+    headers: Record<string, string> = {},
+    preset?: Preset,
+  ): Promise<Job | undefined> {
+    if (store.jobs.size >= 200)
+      throw new RequestError(
+        'History limit reached (200 batches). Export and delete older batches first.',
+        409,
+      );
+    const cat = await catalog();
+    if (catalogError) throw new RequestError(catalogError, 503);
+    // Reject malformed targets before allowing any reference download.
+    const job = createJob(config, cat.models, '', cat.accounts);
+    if (Object.keys(headers).length) job.config.headerNames = Object.keys(headers);
+    let engine = await ensureDetector('cached');
+    if (!opt.demo && !engine) {
+      await checkBankUpdate(true);
+      engine = detector;
+    }
+    if (closed) throw new RequestError('Plugin service stopped', 503);
+    if (!opt.demo && !engine)
+      throw new RequestError(
+        bankError ||
+          (bankUpdate.state === 'failed' && bankUpdate.error) ||
+          'Reference data unavailable',
+        503,
+      );
+    if (preset) {
+      if (presets.get(preset.id) !== preset) return;
+      job.preset = { id: preset.id, name: preset.name };
+    }
+    job.bank.builtAt = opt.demo ? 'Demo reference data' : engine!.builtAt;
+    if (opt.demo) job.demo = true;
+    await store.save(job);
+    if (closed || (preset && presets.get(preset.id) !== preset)) {
+      await store.remove(job.id);
+      if (closed) throw new RequestError('Plugin service stopped', 503);
+      return;
+    }
+    store.jobs.set(job.id, job);
+    historyRevision++;
+    void launch(job, engine, headers).catch((e) => {
+      job.state = 'failed';
+      job.error = `Could not save task history: ${gateway.redact(e)}`;
+      emit(job);
+    });
+    return job;
+  }
+
+  function armSchedule(minDelay = 0) {
+    clearTimeout(scheduleTimer);
+    if (closed || scheduleAttempt) return;
+    const next = presets.next();
+    if (!next) return;
+    scheduleTimer = setTimeout(
+      () => {
+        if (closed) return;
+        if (busy()) {
+          armSchedule(1000);
+          return;
+        }
+        creatingJob = true;
+        scheduleAttempt = runDuePreset()
+          .catch((error) => {
+            console.warn(`Fingerprint schedule: ${gateway.redact(error)}`);
+          })
+          .finally(() => {
+            creatingJob = false;
+            scheduleAttempt = undefined;
+            armSchedule(1000);
+          });
+      },
+      Math.max(minDelay, next.nextRunAt - Date.now()),
+    );
+    scheduleTimer.unref();
+  }
+
+  async function runDuePreset() {
+    const next = presets.next();
+    const now = Date.now();
+    if (!next || next.nextRunAt > now) return;
+    // Persist the next due time before dispatch so a restart cannot repeat this slot.
+    const claimed = {
+      ...next,
+      nextRunAt: nextPresetTime(next, now),
+      lastAttemptAt: now,
+      error: undefined,
+    };
+    const result = await presets.update(next.id, (current) =>
+      current === next ? claimed : current,
+    );
+    if (result !== claimed || presets.get(next.id) !== claimed || closed) return;
+    try {
+      await queueJob(claimed.config, {}, claimed);
+    } catch (error) {
+      if (!closed)
+        await presets.update(claimed.id, (current) =>
+          current === claimed ? { ...claimed, error: gateway.redact(error) } : current,
+        );
+    }
+  }
+
+  async function readPreset(value: Partial<PresetInput>) {
+    const input = presetInput(value);
+    const cat = await catalog();
+    if (catalogError) throw new RequestError(catalogError, 503);
+    return { ...input, config: normalizeRunConfig(input.config, cat.models, cat.accounts) };
   }
   const uiDir =
     opt.uiDir || resolve(import.meta.dir, import.meta.dir.endsWith('/src') ? '../dist/ui' : 'ui');
@@ -559,6 +692,8 @@ export async function startServer(input: Options = {}) {
                 demo: opt.demo,
                 ...cat,
                 jobs: store.list(),
+                presets: presets.list(),
+                historyRevision,
                 bank: bankInfo(),
                 bankStatus: await bankStatus(),
                 bankUpdate,
@@ -573,56 +708,75 @@ export async function startServer(input: Options = {}) {
             } else if (path === '/api/models' && req.method === 'GET')
               response = json(await catalog());
             else if (path === '/api/jobs' && req.method === 'GET') response = json(store.list());
-            else if (path === '/api/jobs' && req.method === 'POST') {
-              if (active.size || creatingJob)
+            else if (path === '/api/updates' && req.method === 'GET') {
+              response = json({
+                presets: presets.list(),
+                historyRevision,
+                ...(url.searchParams.get('since') === String(historyRevision)
+                  ? {}
+                  : { jobs: store.list() }),
+              });
+            } else if (path === '/api/presets' && req.method === 'POST') {
+              const draft = await readPreset(JSON.parse(await boundedText(req, 16384)));
+              const id = uuid();
+              const preset = await presets.update(id, () => ({ ...draft, id, nextRunAt: null }));
+              response = json(preset, 201);
+            } else if (/^\/api\/presets\/[\w-]+$/.test(path)) {
+              const id = path.split('/').at(-1)!;
+              if (req.method === 'POST') {
+                const body = JSON.parse(await boundedText(req, 16384));
+                const draft =
+                  typeof body?.enabled === 'boolean' ? undefined : await readPreset(body);
+                const updated = await presets.update(id, (current) => {
+                  if (!current) throw new RequestError('Preset not found.', 404);
+                  if (!draft) {
+                    if (body.enabled === (current.nextRunAt !== null)) return current;
+                    return {
+                      ...current,
+                      nextRunAt: body.enabled ? nextPresetTime(current) : null,
+                      error: undefined,
+                    };
+                  }
+                  return {
+                    ...current,
+                    ...draft,
+                    nextRunAt: current.nextRunAt === null ? null : nextPresetTime(draft),
+                    error: undefined,
+                  };
+                });
+                armSchedule();
+                response = json(updated);
+              } else if (req.method === 'DELETE') {
+                await presets.update(id, () => undefined);
+                armSchedule();
+                response = json({ ok: true });
+              } else response = json({ error: 'Method not allowed' }, 405);
+            } else if (path === '/api/jobs' && req.method === 'DELETE') {
+              if (busy())
+                return json(
+                  { error: 'Wait for the current batch before clearing history.' },
+                  409,
+                  cors,
+                );
+              clearingHistory = true;
+              try {
+                await store.clear();
+                response = json({ ok: true });
+              } finally {
+                historyRevision++;
+                clearingHistory = false;
+              }
+            } else if (path === '/api/jobs' && req.method === 'POST') {
+              if (busy())
                 return json({ error: 'A detection batch is already running.' }, 409, cors);
               creatingJob = true;
               try {
-                if (store.jobs.size >= 200)
-                  return json(
-                    {
-                      error:
-                        'History limit reached (200 batches). Export and delete older batches first.',
-                    },
-                    409,
-                    cors,
-                  );
                 if (Number(req.headers.get('content-length') || 0) > 16384)
                   return json({ error: 'Request too large' }, 413, cors);
                 const text = await boundedText(req, 16384);
                 const config = JSON.parse(text) as RunRequest;
                 const headers = requestHeaders(config.headers);
-                await catalog();
-                // Reject malformed targets before allowing any reference download.
-                const job = createJob(config, models, '', accounts);
-                if (Object.keys(headers).length) job.config.headerNames = Object.keys(headers);
-                let engine = await ensureDetector('cached');
-                if (!opt.demo && !engine) {
-                  await checkBankUpdate(true);
-                  engine = detector;
-                }
-                if (closed) return json({ error: 'Plugin service stopped' }, 503, cors);
-                if (!opt.demo && !engine)
-                  return json(
-                    {
-                      error:
-                        bankError ||
-                        (bankUpdate.state === 'failed' && bankUpdate.error) ||
-                        'Reference data unavailable',
-                    },
-                    503,
-                    cors,
-                  );
-                job.bank.builtAt = opt.demo ? 'Demo reference data' : engine!.builtAt;
-                if (opt.demo) job.demo = true;
-                store.jobs.set(job.id, job);
-                await store.save(job);
-                void launch(job, engine, headers).catch((e) => {
-                  job.state = 'failed';
-                  job.error = `Could not save task history: ${gateway.redact(e)}`;
-                  emit(job);
-                });
-                response = json(job, 202);
+                response = json(await queueJob(config, headers), 202);
               } finally {
                 creatingJob = false;
               }
@@ -736,6 +890,7 @@ export async function startServer(input: Options = {}) {
                 if (active.has(job.id))
                   return json({ error: 'Cancel the running batch before deleting it.' }, 409, cors);
                 await store.remove(job.id);
+                historyRevision++;
                 response = json({ ok: true });
               } else response = json({ error: 'Method not allowed' }, 405);
             }
@@ -817,7 +972,7 @@ export async function startServer(input: Options = {}) {
         } catch (e) {
           return json(
             { error: gateway.redact(e) },
-            e instanceof BodyTooLargeError ? 413 : 400,
+            e instanceof BodyTooLargeError ? 413 : e instanceof RequestError ? e.status : 400,
             cors,
           );
         }
@@ -829,9 +984,17 @@ export async function startServer(input: Options = {}) {
   }
   initialized = (async () => {
     // Only the process that owns the listening port may repair persisted jobs.
+    const firstDemoLoad =
+      opt.demo &&
+      !(await access(store.dir).then(
+        () => true,
+        () => false,
+      ));
     await store.load();
-    if (opt.demo && !store.jobs.size) {
+    await presets.load();
+    if (firstDemoLoad) {
       const job = demoHistory();
+      await store.save(job);
       store.jobs.set(job.id, job);
     }
   })();
@@ -842,15 +1005,19 @@ export async function startServer(input: Options = {}) {
     transport.stop(true);
     throw error;
   }
+  armSchedule();
   return {
     port: server.port,
     demo: opt.demo,
     async close() {
       if (closed) return;
       closed = true;
+      clearTimeout(scheduleTimer);
       for (const c of active.values()) c.abort(new Error('Plugin service stopped'));
-      while (active.size) await Bun.sleep(20);
+      await scheduleAttempt;
+      while (active.size || creatingJob || clearingHistory) await Bun.sleep(20);
       await store.flush();
+      await presets.flush();
       server.stop(true);
       transport.stop(true);
     },

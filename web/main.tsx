@@ -21,16 +21,23 @@ import {
   Sun,
   Trash,
   WarningCircle,
+  X,
 } from '@phosphor-icons/react';
 import type {
   BankCheckResponse,
   Bootstrap,
   Job,
   Model,
+  Preset,
+  PresetInput,
+  RunConfig,
   RunRequest,
   Target,
   TargetResult,
+  Updates,
 } from '../src/types';
+import { MAX_INTERVAL_MINUTES, MAX_TARGETS } from '../src/types';
+import { resolveAccount } from '../src/accounts';
 import { parseRequestHeaders } from '../src/request-headers';
 import { headerPresets, presetHeaderText } from '../src/header-presets';
 import { embedded, subscribeTheme } from './magpie';
@@ -234,6 +241,9 @@ const stateLabel = (t: Text, state: string) =>
   })[state] || state;
 const localize = (t: Text, hans: string, hant: string, english: string) =>
   t.locale === 'en' ? english : t.locale === 'zh-Hant' ? hant : hans;
+type PresetDraft = PresetInput & { id?: string };
+const sections = ['detect', 'schedule', 'history', 'about'] as const;
+
 function App() {
   const [lang, setLang] = useState<Locale>(() => {
     try {
@@ -257,13 +267,21 @@ function App() {
   });
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [error, setError] = useState('');
-  const [section, setSection] = useState<'detect' | 'history' | 'about'>('detect');
+  const [section, setSection] = useState<(typeof sections)[number]>('detect');
   const [job, setJob] = useState<Job | null>(null);
   const [history, setHistory] = useState<Job[]>([]);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [presetDraft, setPresetDraft] = useState<PresetDraft | null>(null);
+  const [editingTargets, setEditingTargets] = useState<PresetDraft | null>(null);
+  const [presetBusy, setPresetBusy] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
+  const historyRevision = useRef(-1);
+  const updatesEpoch = useRef(0);
   const [query, setQuery] = useState('');
   const [provider, setProvider] = useState('all');
-  const [selected, setSelected] = useState<string[]>([]);
-  const [account, setAccount] = useState('');
+  const [selected, setSelected] = useState<Target[]>([]);
+  const [accountChoice, setAccountChoice] = useState('');
+  const [manualAccount, setManualAccount] = useState('');
   const [headerText, setHeaderText] = useState('');
   const [headerPresetId, setHeaderPresetId] = useState('');
   const headerPreset = headerPresets.find((preset) => preset.id === headerPresetId);
@@ -319,6 +337,8 @@ function App() {
       const m = e.data;
       if (m?.magpie === 1 && m.event === 'action' && m.data?.provider?.id) {
         setProvider(m.data.provider.id);
+        setAccountChoice('');
+        setManualAccount('');
         setSection('detect');
       }
     };
@@ -363,15 +383,32 @@ function App() {
         bankCheckTimer.current = window.setTimeout(() => void checkBank(), checkAgainInMs + 100);
     }
   };
+  const applyUpdates = (data: Updates) => {
+    if (data.historyRevision < historyRevision.current) return;
+    setPresets(data.presets);
+    const jobs = data.jobs;
+    if (!jobs) return;
+    historyRevision.current = data.historyRevision;
+    setHistory(jobs);
+    const running = jobs.find((j) => !terminal(j.state));
+    setJob((current) => {
+      if (!current || (running && running.id !== current.id)) return running || null;
+      const updated = jobs.find((j) => j.id === current.id);
+      return updated ? (terminal(updated.state) ? updated : current) : null;
+    });
+  };
   const load = async () => {
     setError('');
+    const epoch = updatesEpoch.current;
     try {
       const b = await api<Bootstrap>('api/bootstrap');
       setBoot(b);
-      setHistory(b.jobs || []);
-      setJob((current) => current || b.jobs.find((j) => !terminal(j.state)) || null);
-      if (window.__FINGERPRINT__?.initialProvider)
+      if (epoch === updatesEpoch.current) applyUpdates(b);
+      if (window.__FINGERPRINT__?.initialProvider) {
         setProvider(window.__FINGERPRINT__.initialProvider);
+        setAccountChoice('');
+        setManualAccount('');
+      }
       setError(b.gateway.error || '');
       if (!b.demo) void checkBank();
     } catch (e) {
@@ -384,6 +421,28 @@ function App() {
     return () => {
       pageMounted.current = false;
       window.clearTimeout(bankCheckTimer.current);
+    };
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer = 0;
+    const refresh = async () => {
+      const epoch = updatesEpoch.current;
+      try {
+        const data = await api<Updates>(`api/updates?since=${historyRevision.current}`, {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted && epoch === updatesEpoch.current) applyUpdates(data);
+      } catch {
+        // The normal reload control still reports connection errors.
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 4000);
+      }
+    };
+    timer = window.setTimeout(refresh, 4000);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
     };
   }, []);
   useEffect(() => {
@@ -444,42 +503,53 @@ function App() {
       (provider === 'all' || m.provider === provider) &&
       `${m.name} ${m.id}`.toLowerCase().includes(query.toLowerCase()),
   );
-  const selectedModels = models.filter((m) => selected.includes(m.id));
+  const providerAccounts = boot?.accounts.filter((account) => account.provider === provider) ?? [];
+  const defaultAccount = localize(t, '自动路由', '自動路由', 'Automatic routing');
+  const accountText = accountChoice === 'manual' ? manualAccount.trim() : accountChoice.slice(3);
+  const matchedAccount = accountText
+    ? resolveAccount(providerAccounts, provider, accountText)
+    : undefined;
+  const account = matchedAccount?.id ?? accountText;
+  const accountReady = accountChoice !== 'manual' || Boolean(account);
+  const selectedModels = models.filter((m) => selected.some((target) => target.model === m.id));
   const effortChoices =
     selectedModels[0]?.efforts.filter((effort) =>
       selectedModels.every((model) => model.efforts.includes(effort)),
     ) || [];
   const effort = effortChoices.includes(config.effort) ? config.effort : '';
   const estimate = selected.length * 3;
-  const toggle = (id: string) =>
-    setSelected((s) =>
-      s.includes(id) ? s.filter((x) => x !== id) : s.length < 24 ? [...s, id] : s,
-    );
+  const selectedKeys = new Set(selected.map(targetKey));
+  const toggleTarget = (model: string, checked: boolean) => {
+    const target: Target = {
+      model,
+      ...(account ? { account, accountName: matchedAccount?.name } : {}),
+    };
+    const key = targetKey(target);
+    setSelected((current) => {
+      if (!checked) return current.filter((item) => targetKey(item) !== key);
+      if (current.length >= MAX_TARGETS || current.some((item) => targetKey(item) === key))
+        return current;
+      return [...current, target];
+    });
+  };
   const setField = (k: string, v: any) => setConfig((c: any) => ({ ...c, [k]: v }));
+  const runConfig: RunConfig = {
+    targets: selected,
+    api: config.api,
+    effort,
+    serviceTier: config.serviceTier,
+    strict: config.strict,
+    targetParallel: Number(config.targetParallel),
+    sampleParallel: Number(config.sampleParallel),
+    deadlineSeconds: Number(config.deadlineSeconds),
+  };
   const start = async () => {
     if (!selected.length || starting || headerConfig.error) return;
-    if (account && new Set(selectedModels.map((m) => m.provider)).size > 1) {
-      setError(
-        localize(
-          t,
-          '固定账号时请只选择同一提供商的模型。',
-          '固定帳號時請只選擇同一提供者的模型。',
-          'Select models from one provider when pinning an account.',
-        ),
-      );
-      return;
-    }
     setStarting(true);
     setError('');
+    updatesEpoch.current++;
     const cfg: RunRequest = {
-      targets: selected.map((model) => ({ model, ...(account ? { account } : {}) })),
-      api: config.api,
-      effort,
-      serviceTier: config.serviceTier,
-      strict: config.strict,
-      targetParallel: Number(config.targetParallel),
-      sampleParallel: Number(config.sampleParallel),
-      deadlineSeconds: Number(config.deadlineSeconds),
+      ...runConfig,
       ...(Object.keys(headerConfig.headers).length ? { headers: headerConfig.headers } : {}),
     };
     try {
@@ -492,6 +562,7 @@ function App() {
     } catch (e) {
       setError(String(e));
     } finally {
+      updatesEpoch.current++;
       setStarting(false);
     }
   };
@@ -521,13 +592,68 @@ function App() {
     }
   };
   const deleteJob = async (id: string) => {
+    updatesEpoch.current++;
     try {
       await api(`api/jobs/${id}`, { method: 'DELETE' });
       setHistory((h) => h.filter((x) => x.id !== id));
       if (job?.id === id) setJob(null);
     } catch (e) {
       setError(String(e));
+    } finally {
+      updatesEpoch.current++;
     }
+  };
+  const clearHistory = async () => {
+    setClearingHistory(true);
+    setError('');
+    updatesEpoch.current++;
+    try {
+      await api('api/jobs', { method: 'DELETE' });
+      setHistory([]);
+      setJob(null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      updatesEpoch.current++;
+      setClearingHistory(false);
+    }
+  };
+  const changePreset = async (
+    id: string | undefined,
+    input: PresetInput | { enabled: boolean } | null,
+  ) => {
+    setPresetBusy(true);
+    setError('');
+    updatesEpoch.current++;
+    try {
+      const item = await api<Preset | { ok: true }>(id ? `api/presets/${id}` : 'api/presets', {
+        method: input ? 'POST' : 'DELETE',
+        ...(input ? { body: JSON.stringify(input) } : {}),
+      });
+      setPresets((current) => {
+        if (!('id' in item)) return current.filter((preset) => preset.id !== id);
+        return id
+          ? current.map((preset) => (preset.id === id ? item : preset))
+          : [...current, item];
+      });
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
+    } finally {
+      updatesEpoch.current++;
+      setPresetBusy(false);
+    }
+  };
+  const editPresetTargets = (draft: PresetDraft) => {
+    const { targets, ...settings } = draft.config;
+    setSelected(targets);
+    setConfig(settings);
+    setProvider('all');
+    setAccountChoice('');
+    setManualAccount('');
+    setEditingTargets(draft);
+    setSection('detect');
   };
   return (
     <div className={`app-shell ${embedded ? 'embedded' : 'standalone'}`}>
@@ -540,14 +666,16 @@ function App() {
           onKeyDown={(e) => {
             if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
               e.preventDefault();
-              const tabs = ['detect', 'history', 'about'] as const;
-              const index = tabs.indexOf(section);
+              const index = sections.indexOf(section);
               const next =
                 e.key === 'Home'
-                  ? tabs[0]
+                  ? sections[0]
                   : e.key === 'End'
-                    ? tabs[2]
-                    : tabs[(index + (e.key === 'ArrowRight' ? 1 : 2)) % tabs.length];
+                    ? sections[sections.length - 1]
+                    : sections[
+                        (index + (e.key === 'ArrowRight' ? 1 : sections.length - 1)) %
+                          sections.length
+                      ];
               setSection(next);
               document.getElementById(`tab-${next}`)?.focus();
             }
@@ -563,6 +691,17 @@ function App() {
             onClick={() => setSection('detect')}
           >
             {t.detect}
+          </button>
+          <button
+            className={`opt ${section === 'schedule' ? 'on' : ''}`}
+            id="tab-schedule"
+            role="tab"
+            aria-selected={section === 'schedule'}
+            aria-controls="fingerprint-panel"
+            tabIndex={section === 'schedule' ? 0 : -1}
+            onClick={() => setSection('schedule')}
+          >
+            {localize(t, '定时检测', '定時檢測', 'Scheduled tests')}
           </button>
           <button
             className={`opt ${section === 'history' ? 'on' : ''}`}
@@ -667,6 +806,28 @@ function App() {
             onCancel={cancel}
             onDownload={download}
             onDelete={deleteJob}
+            onClear={clearHistory}
+            clearingHistory={clearingHistory || starting}
+          />
+        ) : section === 'schedule' ? (
+          <PresetList
+            t={t}
+            items={presets}
+            draft={presetDraft}
+            busy={presetBusy}
+            setDraft={setPresetDraft}
+            onEditTargets={editPresetTargets}
+            onVisitDetect={() => setSection('detect')}
+            onSave={async (draft) => {
+              if (await changePreset(draft.id, draft)) {
+                setPresetDraft(null);
+                setEditingTargets(null);
+              }
+            }}
+            onToggle={(preset) =>
+              void changePreset(preset.id, { enabled: preset.nextRunAt === null })
+            }
+            onDelete={(id) => void changePreset(id, null)}
           />
         ) : section === 'about' ? (
           <About t={t} />
@@ -781,7 +942,7 @@ function App() {
                     </h2>
                   </div>
                   <span className="selection-count">
-                    {selected.length} {t.selected}
+                    {t.selected} {selected.length} / {MAX_TARGETS}
                   </span>
                   <button
                     className="text ghost-button"
@@ -806,33 +967,102 @@ function App() {
                     value={provider}
                     options={providers.map((p) => ({
                       value: p,
-                      label: p === 'all' ? t.provider : p,
+                      label:
+                        p === 'all' ? localize(t, '全部提供商', '全部提供者', 'All providers') : p,
                     }))}
-                    onChange={setProvider}
+                    onChange={(value) => {
+                      setProvider(value);
+                      setAccountChoice('');
+                      setManualAccount('');
+                    }}
                   />
+                </div>
+                <div className="account-picker">
+                  <span>{t.account}</span>
+                  <AppMenu
+                    label={t.account}
+                    value={accountChoice}
+                    disabled={provider === 'all'}
+                    options={[
+                      { value: '', label: defaultAccount },
+                      ...providerAccounts.map((a) => ({
+                        value: `id:${a.id}`,
+                        label: targetAccountLabel(t, a.id, a.name),
+                      })),
+                      {
+                        value: 'manual',
+                        label: localize(
+                          t,
+                          '手动输入账号',
+                          '手動輸入帳號',
+                          'Enter account manually',
+                        ),
+                      },
+                    ]}
+                    onChange={setAccountChoice}
+                  />
+                  {accountChoice === 'manual' && (
+                    <input
+                      aria-label={localize(
+                        t,
+                        '账号 ID 或名称',
+                        '帳號 ID 或名稱',
+                        'Account ID or name',
+                      )}
+                      placeholder={localize(
+                        t,
+                        '账号 ID 或名称',
+                        '帳號 ID 或名稱',
+                        'Account ID or name',
+                      )}
+                      value={manualAccount}
+                      maxLength={256}
+                      onChange={(e) => setManualAccount(e.target.value)}
+                    />
+                  )}
+                  <small>
+                    {provider === 'all'
+                      ? localize(
+                          t,
+                          '选择提供商后可指定账号。',
+                          '選擇提供者後可指定帳號。',
+                          'Select a provider to pin an account.',
+                        )
+                      : localize(
+                          t,
+                          '切换账号后可再次勾选同一模型，已选目标会保留。',
+                          '切換帳號後可再次勾選同一模型，已選目標會保留。',
+                          'Switch accounts to select the same model again. Earlier selections stay in the batch.',
+                        )}
+                  </small>
                 </div>
                 <div className="model-list">
                   {filtered.length ? (
-                    filtered.map((m) => (
-                      <label
-                        className={`row model model-row ${selected.includes(m.id) ? 'selected' : ''}`}
-                        key={m.id}
-                      >
-                        <input
-                          type="checkbox"
-                          aria-label={`${m.name} · ${m.id}`}
-                          checked={selected.includes(m.id)}
-                          onChange={() => toggle(m.id)}
-                        />
-                        <span className="who model-name">
-                          <strong className="name">{m.name}</strong>
-                          <small className="sub">{m.id}</small>
-                        </span>
-                        <span className="model-endpoint">
-                          {m.nativeEndpoints?.[0]?.replace('/v1/', '') || 'chat'}
-                        </span>
-                      </label>
-                    ))
+                    filtered.map((m) => {
+                      const checked =
+                        accountReady && selectedKeys.has(targetKey({ model: m.id, account }));
+                      return (
+                        <label
+                          className={`row model model-row ${checked ? 'selected' : ''}`}
+                          key={m.id}
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={`${m.name} · ${m.id} · ${targetAccountLabel(t, account, matchedAccount?.name)}`}
+                            checked={checked}
+                            disabled={!accountReady || (!checked && selected.length >= MAX_TARGETS)}
+                            onChange={(e) => toggleTarget(m.id, e.target.checked)}
+                          />
+                          <span className="who model-name">
+                            <strong className="name">{m.name}</strong>
+                            <small className="sub">{m.id}</small>
+                          </span>
+                          <span className="model-endpoint">
+                            {m.nativeEndpoints?.[0]?.replace('/v1/', '') || 'chat'}
+                          </span>
+                        </label>
+                      );
+                    })
                   ) : (
                     <div className="empty-state">
                       <List size={26} />
@@ -849,6 +1079,37 @@ function App() {
                     </div>
                   )}
                 </div>
+                {selected.length > 0 && (
+                  <div className="selected-targets">
+                    <h3>{localize(t, '本批待测', '本批待測', 'Detection targets')}</h3>
+                    <ul>
+                      {selected.map((target) => {
+                        const key = targetKey(target);
+                        const account = targetAccountLabel(t, target.account, target.accountName);
+                        return (
+                          <li key={key}>
+                            <span className="model-name">
+                              <strong title={target.model}>{target.model}</strong>
+                              <small title={account}>{account}</small>
+                            </span>
+                            <button
+                              className="text ghost-button"
+                              type="button"
+                              aria-label={`${localize(t, '移除', '移除', 'Remove')} ${target.model} · ${account}`}
+                              onClick={() =>
+                                setSelected((current) =>
+                                  current.filter((item) => targetKey(item) !== key),
+                                )
+                              }
+                            >
+                              <X size={15} aria-hidden="true" />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
               </section>
               <section className="list panel config-panel">
                 <div className="panel-title">
@@ -856,33 +1117,6 @@ function App() {
                     <h2>{t.settings}</h2>
                   </div>
                 </div>
-                <label>
-                  {t.account}
-                  <input
-                    value={account}
-                    list="account-options"
-                    onChange={(e) => setAccount(e.target.value)}
-                    placeholder={localize(
-                      t,
-                      '可选：账号 ID 或名称',
-                      '可選：帳號 ID 或名稱',
-                      'Optional account ID or name',
-                    )}
-                  />
-                  <datalist id="account-options">
-                    {(boot?.accounts || [])
-                      .filter(
-                        (a) =>
-                          !selectedModels.length ||
-                          selectedModels.some((m) => m.provider === a.provider),
-                      )
-                      .map((a) => (
-                        <option key={`${a.provider}/${a.id}`} value={a.id}>
-                          {a.name} · {a.provider}
-                        </option>
-                      ))}
-                  </datalist>
-                </label>
                 <div className="two-col">
                   <label>
                     {t.protocol}
@@ -1108,11 +1342,41 @@ function App() {
                     )}
                   </div>
                 )}
+                <div className="preset-entry">
+                  <button
+                    className="text ghost-button"
+                    disabled={!selected.length || !configValid}
+                    onClick={() => {
+                      setPresetDraft({
+                        name: '',
+                        intervalMinutes: 60,
+                        ...editingTargets,
+                        config: runConfig,
+                      });
+                      setSection('schedule');
+                    }}
+                  >
+                    <ClockCounterClockwise size={15} />
+                    {editingTargets?.id
+                      ? localize(t, '更新定时预设', '更新定時預設', 'Update scheduled preset')
+                      : localize(t, '保存为定时预设', '儲存為定時預設', 'Save as scheduled preset')}
+                  </button>
+                  {headerText.trim() && (
+                    <small>
+                      {localize(
+                        t,
+                        '临时请求头仅用于手动检测。',
+                        '臨時請求標頭僅用於手動檢測。',
+                        'Temporary headers apply to manual tests only.',
+                      )}
+                    </small>
+                  )}
+                </div>
                 <div className="run-footer">
                   <div>
                     <span>{t.estimated}</span>
                     <strong>{estimate}</strong>
-                    <small>3 × {selected.length || 0}</small>
+                    <small>3 × {selected.length}</small>
                   </div>
                   <button
                     className="text primary primary-button"
@@ -1218,7 +1482,7 @@ function JobView({
         <span>
           {finishedSamples}/{total * 3}{' '}
           {localize(t, '条采样已结束', '條取樣已結束', 'samples finished')} · {done}/{total}{' '}
-          {localize(t, '个模型完成', '個模型完成', 'models completed')}
+          {localize(t, '个目标完成', '個目標完成', 'targets completed')}
         </span>
         <span>
           {job.demo && <b className="demo-chip">{t.demo}</b>}
@@ -1226,6 +1490,11 @@ function JobView({
         </span>
       </div>
       <div className="run-context">
+        {job.preset && (
+          <span>
+            {localize(t, '定时预设', '定時預設', 'Scheduled preset')} · {job.preset.name}
+          </span>
+        )}
         <span title={job.bank.builtAt}>
           {localize(t, '参考库', '參考庫', 'Reference')}: {job.bank.builtAt.slice(0, 19)}
         </span>
@@ -1315,6 +1584,15 @@ function JobView({
     </section>
   );
 }
+function targetKey(target: Target) {
+  return JSON.stringify([target.model, target.account || '']);
+}
+
+function targetAccountLabel(t: Text, account?: string, name?: string) {
+  if (!account) return localize(t, '自动路由', '自動路由', 'Automatic routing');
+  return name && name !== account ? `${name} (${account})` : account;
+}
+
 function ResultRow({
   r,
   demo,
@@ -1351,8 +1629,8 @@ function ResultRow({
         <span className="result-model">
           <strong>{r.target.model}</strong>
           <small>
-            {r.target.account ? `${r.target.accountName || r.target.account} · ` : ''}
-            {r.api} · {stateLabel(t, r.state)}
+            {targetAccountLabel(t, r.target.account, r.target.accountName)} · {r.api} ·{' '}
+            {stateLabel(t, r.state)}
           </small>
         </span>
         <span className="result-label">
@@ -1463,18 +1741,193 @@ function ResultRow({
     </div>
   );
 }
+function PresetList({
+  t,
+  items,
+  draft,
+  busy,
+  setDraft,
+  onEditTargets,
+  onVisitDetect,
+  onSave,
+  onToggle,
+  onDelete,
+}: {
+  t: Text;
+  items: Preset[];
+  draft: PresetDraft | null;
+  busy: boolean;
+  setDraft: (draft: PresetDraft | null) => void;
+  onEditTargets: (draft: PresetDraft) => void;
+  onVisitDetect: () => void;
+  onSave: (draft: PresetDraft) => void;
+  onToggle: (preset: Preset) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <div className="preset-page">
+      <p className="muted-line">
+        {localize(
+          t,
+          '开启后，首轮会在设定间隔后执行。Magpie 运行时可关闭此页面，每个目标每轮发送 3 条采样。',
+          '開啟後，首輪會在設定間隔後執行。Magpie 執行時可關閉此頁面，每個目標每輪傳送 3 條取樣。',
+          'After enabling, the first run starts at the next interval. The page can close while Magpie is running. Each target uses three requests per run.',
+        )}
+      </p>
+      {draft && (
+        <form
+          className="list preset-card preset-editor"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!busy) onSave(draft);
+          }}
+        >
+          <h2>
+            {draft.id
+              ? localize(t, '编辑预设', '編輯預設', 'Edit preset')
+              : localize(t, '新建定时预设', '新增定時預設', 'New scheduled preset')}
+          </h2>
+          <div className="preset-fields">
+            <label>
+              {localize(t, '预设名称', '預設名稱', 'Preset name')}
+              <input
+                required
+                maxLength={80}
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              />
+            </label>
+            <label>
+              {localize(t, '间隔（分钟）', '間隔（分鐘）', 'Interval (minutes)')}
+              <input
+                type="number"
+                min={1}
+                max={MAX_INTERVAL_MINUTES}
+                step={1}
+                required
+                value={draft.intervalMinutes || ''}
+                onChange={(e) => setDraft({ ...draft, intervalMinutes: Number(e.target.value) })}
+              />
+            </label>
+          </div>
+          <ul className="preset-targets">
+            {draft.config.targets.map((target) => (
+              <li key={targetKey(target)}>
+                {target.model} · {targetAccountLabel(t, target.account, target.accountName)}
+              </li>
+            ))}
+          </ul>
+          <div className="preset-actions">
+            <button
+              className="text ghost-button"
+              type="button"
+              disabled={busy}
+              onClick={() => onEditTargets(draft)}
+            >
+              {localize(t, '编辑检测目标和设置', '編輯檢測目標和設定', 'Edit targets and settings')}
+            </button>
+            <button
+              className="text ghost-button"
+              type="button"
+              disabled={busy}
+              onClick={() => setDraft(null)}
+            >
+              {t.cancel}
+            </button>
+            <button className="primary-button" disabled={busy || !draft.name.trim()} type="submit">
+              {localize(t, '保存预设', '儲存預設', 'Save preset')}
+            </button>
+          </div>
+        </form>
+      )}
+      {!items.length && !draft && (
+        <div className="list empty-history">
+          <ClockCounterClockwise size={28} />
+          <p>{localize(t, '还没有定时预设', '還沒有定時預設', 'No scheduled presets yet')}</p>
+          <button className="text ghost-button" onClick={onVisitDetect}>
+            {localize(t, '前往选择检测目标', '前往選擇檢測目標', 'Choose detection targets')}
+          </button>
+        </div>
+      )}
+      {items.map((preset) => {
+        const enabled = preset.nextRunAt !== null;
+        const count = preset.config.targets.length;
+        return (
+          <article className="list preset-card" key={preset.id}>
+            <div className="preset-card-header">
+              <h2>{preset.name}</h2>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={enabled}
+                aria-label={`${preset.name} · ${localize(t, '定时检测', '定時檢測', 'Scheduled tests')}`}
+                className={`text ${enabled ? 'ghost-button' : 'primary-button'}`}
+                disabled={busy}
+                onClick={() => onToggle(preset)}
+              >
+                {enabled
+                  ? localize(t, '暂停', '暫停', 'Pause')
+                  : localize(t, '开启', '開啟', 'Enable')}
+              </button>
+            </div>
+            <p className="muted-line">
+              {localize(
+                t,
+                `每 ${preset.intervalMinutes} 分钟 · ${count} 个目标 · 每轮 ${count * 3} 条采样`,
+                `每 ${preset.intervalMinutes} 分鐘 · ${count} 個目標 · 每輪 ${count * 3} 條取樣`,
+                `Every ${preset.intervalMinutes} min · ${count} targets · ${count * 3} requests per run`,
+              )}
+            </p>
+            {preset.nextRunAt !== null && (
+              <p className="muted-line">
+                {localize(t, '下次检测', '下次檢測', 'Next run')} ·{' '}
+                {new Date(preset.nextRunAt).toLocaleString()}
+              </p>
+            )}
+            {preset.error && (
+              <p className="preset-error" role="status">
+                {preset.error}
+              </p>
+            )}
+            <div className="preset-actions">
+              <button
+                className="text ghost-button"
+                disabled={busy}
+                onClick={() => setDraft(preset)}
+              >
+                {localize(t, '编辑', '編輯', 'Edit')}
+              </button>
+              <button
+                className="text ghost-button danger-icon"
+                disabled={busy}
+                onClick={() => onDelete(preset.id)}
+              >
+                {localize(t, '删除预设', '刪除預設', 'Delete preset')}
+              </button>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
 function History({
   history,
   t,
   onCancel,
   onDownload,
   onDelete,
+  onClear,
+  clearingHistory,
 }: {
   history: Job[];
   t: Text;
   onCancel: (id: string) => void;
   onDownload: (id: string) => void;
   onDelete: (id: string) => void;
+  onClear: () => void;
+  clearingHistory: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -1489,6 +1942,19 @@ function History({
             `${history.length} runs saved locally`,
           )}
         </p>
+        <button
+          className="danger-button"
+          disabled={
+            clearingHistory || !history.length || history.some((job) => !terminal(job.state))
+          }
+          onClick={() => {
+            setOpen(null);
+            onClear();
+          }}
+        >
+          <Trash size={15} />
+          {localize(t, '清空记录', '清空紀錄', 'Clear history')}
+        </button>
       </div>
       <div className="list history-list">
         {history.length ? (
@@ -1511,7 +1977,13 @@ function History({
                     </strong>
                     <small>
                       {new Date(j.createdAt).toLocaleString()} · {j.config.targets.length}{' '}
-                      {localize(t, '个模型', '個模型', 'models')} · {j.id.slice(0, 8)}
+                      {localize(t, '个目标', '個目標', 'targets')} · {j.id.slice(0, 8)}
+                      {j.preset && (
+                        <>
+                          {' '}
+                          · {localize(t, '定时', '定時', 'Scheduled')} · {j.preset.name}
+                        </>
+                      )}
                     </small>
                   </span>
                   <CaretDown

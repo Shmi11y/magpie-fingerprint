@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md) · [Magpie](https://github.com/yetone/magpie) · [lm-detector](https://github.com/Ikaleio/lm-detector)
 
+This fork adds multi-account testing, scheduled presets, and a clear-history action. Upstream is [KaranocaVe/magpie-fingerprint](https://github.com/KaranocaVe/magpie-fingerprint).
+
 Investigate suspected model substitution directly in Magpie. Compare numeric
 response fingerprints across providers or repeat a run after a service changes.
 The page reuses Magpie’s configured models and gateway; the pinned
@@ -10,7 +12,7 @@ for investigation, not proof of model identity.
 
 ![Fingerprint workspace (explicit demo data)](docs/preview.png)
 
-- Select up to 24 models across providers, with the same three challenges per batch.
+- Select up to 24 model/account pairs across providers, with the same three challenges per batch.
 - Reuse Magpie authentication and native endpoint metadata; optionally pin an account.
 - Choose editable Codex CLI, Claude Code, OpenCode, Cline or Roo Code header presets,
   or enter per-batch headers in Advanced settings;
@@ -23,15 +25,20 @@ for investigation, not proof of model identity.
 
 ## Install
 
-Install this repository from **Plugins**, or use the CLI. Requires a current
-Magpie release with `page.service` support and Bun 1.4.2+:
+Disable the original Fingerprint plugin, then add this GitHub repository from **Plugins** or run the CLI command below. The built assets are included. Requires a current Magpie release with `page.service` support and Bun 1.4.2+.
 
 ```sh
-magpie plugin add github:KaranocaVe/magpie-fingerprint
+magpie plugin add github:Shmi11y/magpie-fingerprint
 ```
 
 Open **Fingerprint** in the sidebar, or choose **Fingerprint** from a provider's menu.
-Starting a detection sends three requests per selected model and uses that provider's quota.
+Choose a provider and account above the model list, then check the models to test. Switch accounts to add the same model again and review the pairs under Detection targets. Choose Automatic routing to use the gateway's default route. Each selected pair sends three requests and uses the corresponding quota.
+
+## Scheduled tests and history
+
+Choose your targets and run settings, then select **Save as scheduled preset**. Set the name and interval and enable the preset under **Scheduled tests**. The first run starts after one interval. Magpie can run scheduled batches while the plugin page is closed. Batches run one at a time and intervals missed while Magpie is closed are skipped.
+
+Scheduled runs show the preset name in **History**. Once the current batch finishes, **Clear history** removes all runs and keeps the presets. Temporary custom headers apply to manual runs only.
 
 ## Development
 
@@ -69,7 +76,7 @@ check or download leaves any usable cache available for detection. The
 `https://lm.ikale.io/data/`; its fallback is
 `https://cdn.jsdmirror.com/npm/lmfpd-data@latest/`. These hosts see the client's
 IP address. Reference downloads carry no provider credentials, model ids,
-prompts or replies. Only an explicitly started job sends sampling prompts
+prompts or replies. Manual runs and enabled scheduled presets send sampling prompts
 through the configured gateway. See [integration.md](integration.md) for gateway
 authentication, `magpie web`, environment variables, local reference sources,
 and the explicit `--demo` fixture.

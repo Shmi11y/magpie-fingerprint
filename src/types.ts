@@ -1,5 +1,7 @@
 import type { Analysis, Challenge, Sample, Api } from '../vendor/lmfpd-sdk/index.js';
 export type { Analysis, Challenge, Sample, Api };
+export const MAX_TARGETS = 24;
+export const MAX_INTERVAL_MINUTES = 10_080;
 export interface Model {
   id: string;
   name: string;
@@ -35,6 +37,17 @@ export interface RunConfig {
   headerNames?: string[];
 }
 export type RunRequest = RunConfig & { headers?: Record<string, string> };
+export interface PresetInput {
+  name: string;
+  intervalMinutes: number;
+  config: RunConfig;
+}
+export interface Preset extends PresetInput {
+  id: string;
+  nextRunAt: number | null;
+  lastAttemptAt?: number;
+  error?: string;
+}
 export interface Provenance {
   session: string;
   requestedModel: string;
@@ -66,6 +79,7 @@ export interface Job {
   bank: { builtAt: string; sdk: string };
   error?: string;
   demo?: boolean;
+  preset?: { id: string; name: string };
 }
 export type BankUpdate =
   { state: 'idle' | 'local' | 'current' | 'updated' } | { state: 'failed'; error: string };
@@ -75,6 +89,8 @@ export interface Bootstrap {
   models: Model[];
   accounts: Account[];
   jobs: Job[];
+  presets: Preset[];
+  historyRevision: number;
   bank: { builtAt: string; modelCount?: number } | null;
   bankStatus: { state: 'missing' | 'cached' | 'ready' };
   bankUpdate: BankUpdate;
@@ -82,6 +98,7 @@ export interface Bootstrap {
   gateway: { url: string; reachable: boolean; error?: string };
   bankError?: string;
 }
+export type Updates = Pick<Bootstrap, 'presets' | 'historyRevision'> & { jobs?: Job[] };
 export type BankCheckResponse = Pick<Bootstrap, 'bank' | 'bankStatus' | 'bankUpdate'> & {
   checkAgainInMs: number | null;
 };

@@ -1,4 +1,4 @@
-import type { Analysis, Job, Model, RunConfig } from './types';
+import type { Account, Analysis, Job, Model, RunConfig } from './types';
 import { generateChallenges } from '../vendor/lmfpd-sdk/index.js';
 export const demoModels: Model[] = [
   {
@@ -29,6 +29,11 @@ export const demoModels: Model[] = [
     efforts: [],
     nativeEndpoints: [],
   },
+];
+export const demoAccounts: Account[] = [
+  { provider: 'anthropic', id: 'demo-a', name: 'Demo A' },
+  { provider: 'anthropic', id: 'demo-b', name: 'Demo B' },
+  { provider: 'openai', id: 'demo-c', name: 'Demo C' },
 ];
 export function demoAnalysis(model: string): Analysis {
   const id = model.split('/').slice(1).join('/');

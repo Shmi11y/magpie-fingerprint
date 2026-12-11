@@ -32,21 +32,35 @@ export class Store {
   list() {
     return [...this.jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
+  private enqueue(operation: () => Promise<void>) {
+    const next = this.writing.then(operation);
+    this.writing = next.catch(() => {});
+    return next;
+  }
   save(job: Job) {
     const contents = JSON.stringify(job);
     const path = join(this.dir, `${job.id}.json`);
-    const next = this.writing.then(async () => {
+    return this.enqueue(async () => {
       const temp = `${path}.tmp`;
       await writeFile(temp, contents, { mode: 0o600 });
       await rename(temp, path);
     });
-    this.writing = next.catch(() => {});
-    return next;
   }
-  async remove(id: string) {
-    await this.writing;
-    await unlink(join(this.dir, `${id}.json`));
+  private async removeFile(id: string) {
+    try {
+      await unlink(join(this.dir, `${id}.json`));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
     this.jobs.delete(id);
+  }
+  remove(id: string) {
+    return this.enqueue(() => this.removeFile(id));
+  }
+  clear() {
+    return this.enqueue(async () => {
+      for (const id of this.jobs.keys()) await this.removeFile(id);
+    });
   }
   async flush() {
     await this.writing;
