@@ -588,8 +588,6 @@ select {
 }
 .batch-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
 }
 .batch-actions button {
   min-height: 36px;
@@ -1068,58 +1066,9 @@ pre {
   font-size: 11.5px;
   padding: 0 0 14px;
 }
-.preset-page {
-  display: grid;
-  gap: 14px;
-}
-.preset-page p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
 .view-heading h2 {
   margin-bottom: 4px;
   font-size: 16px;
-}
-.preset-card {
-  display: grid;
-  align-content: start;
-  gap: 9px;
-  padding: 15px;
-  min-width: 0;
-}
-.preset-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
-  gap: 12px;
-}
-.preset-card-header,
-.preset-actions,
-.preset-fields {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.preset-card-header {
-  justify-content: space-between;
-}
-.preset-card-header h2 {
-  overflow-wrap: anywhere;
-}
-.preset-fields label {
-  display: grid;
-  gap: 4px;
-  flex: 1 1 130px;
-  font-size: 11.5px;
-}
-.preset-actions {
-  justify-content: flex-end;
-}
-.preset-targets {
-  margin: 0;
-  padding-left: 17px;
-  font-size: 11.5px;
-  overflow-wrap: anywhere;
 }
 .preset-error {
   color: var(--red);
@@ -1461,6 +1410,7 @@ a.about-url:hover {
   overflow-wrap: anywhere;
 }
 
+.manual-workspace,
 .monitor-workspace,
 .monitor-setup form,
 .monitor-models {
@@ -1475,7 +1425,7 @@ a.about-url:hover {
 .monitor-actions,
 .monitor-submit,
 .monitor-submit label,
-.monitor-provider label {
+.monitor-selected {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1497,8 +1447,7 @@ a.about-url:hover {
   font-size: 12px;
   margin: 4px 0 0;
 }
-.monitor-setup,
-.monitor-extra {
+.monitor-setup {
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
@@ -1509,29 +1458,40 @@ a.about-url:hover {
   cursor: pointer;
   font-weight: 500;
 }
+.manual-workspace details[open] > summary,
 .monitor-workspace details[open] > summary {
   margin-bottom: 10px;
 }
 .monitor-models {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
-  align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  max-width: 640px;
+  gap: 10px;
 }
-.monitor-provider {
-  border-radius: 9px;
-  background: var(--card-2);
-  padding: 12px;
-  max-height: 225px;
-  overflow: auto;
-  overflow-wrap: anywhere;
+.monitor-models .app-menu-trigger > span:first-child,
+.monitor-selected button > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.monitor-provider label {
-  padding: 4px 0;
-  flex-wrap: nowrap;
+.monitor-selected {
+  gap: 6px;
+  margin-top: -4px;
+}
+.monitor-selected button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--accent-soft);
   cursor: pointer;
 }
-.monitor-provider input {
-  accent-color: var(--accent);
-  flex: none;
+.monitor-selected button:hover {
+  background: var(--pill-hover);
 }
 .monitor-submit input {
   width: 90px;
@@ -1543,9 +1503,6 @@ a.about-url:hover {
 }
 .monitor-submit button {
   min-height: 32px;
-}
-.monitor-extra {
-  scroll-margin-top: 20px;
 }
 @media (max-width: 740px) {
   .monitor-header,

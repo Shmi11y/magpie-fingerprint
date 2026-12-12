@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Magpie](https://github.com/yetone/magpie) · [lm-detector](https://github.com/Ikaleio/lm-detector)
 
-This fork adds multi-account testing, scheduled presets, and a clear-history action. Upstream is [KaranocaVe/magpie-fingerprint](https://github.com/KaranocaVe/magpie-fingerprint).
+This fork adds multi-account testing, automatic account monitoring, and a clear-history action. Upstream is [KaranocaVe/magpie-fingerprint](https://github.com/KaranocaVe/magpie-fingerprint).
 
 Investigate suspected model substitution directly in Magpie. Compare numeric
 response fingerprints across providers or repeat a run after a service changes.
@@ -37,21 +37,23 @@ Open **Fingerprint** in the sidebar, or choose **Fingerprint** from a provider's
 
 The dashboard and sampling views draw on [Magpie Fingerprint Lab](https://github.com/2010384626/Magpie-Fingerprint-Lab). Filter provider groups by account, model or status. Each model shows the last 24 verdicts. Open **Trend & details** for 24 hours, 7 days, 30 days or all history. Bar heights encode target probabilities and colors reflect verdicts including manual overrides. Click a bar to inspect the run. The hourly chart counts suspected degradation. Sample histograms use the largest number observed so far in each reply and do not affect scoring.
 
-Select models by provider, review the account and request counts, set an interval and click **Save and start first round**. Each account and model pair uses three requests. The service queues batches of up to 24 pairs and continues while the page is closed. An overdue monitor runs once on service restart.
+Choose a provider first, then add its models. Codex appears first when available. The initial selection is empty. Switching providers keeps selected models visible. Click × to remove a model.
+
+Review the account and request counts, set an interval and click **Save and start first round**. Each account and model pair uses three requests. The service queues batches of up to 24 pairs and continues while the page is closed. An overdue monitor runs once on service restart.
 
 Each round includes new cached accounts for configured providers. Select models for new providers. The dashboard flags unavailable models, prioritizes suspected degradation and failures, and offers details and manual verdicts. Pausing stops subsequent batches. Cancel the current batch separately. At 200 batches only the oldest automatic monitoring records rotate. If other history fills the available space, clear some manually.
 
-The monitor supports overnight windows in local time, up to 50% additional random delay and a daily cap. Equal times allow the entire day. Zero means unlimited. Each round counts once before dispatch, including Run now, failed or cancelled rounds, even across multiple batches. The count survives pauses, edits, history clearing and restarts. Separate custom schedules and manual tests are independent.
+The monitor supports overnight windows in local time, up to 50% additional random delay and a daily cap. Equal times allow the entire day. Zero means unlimited. Each round counts once before dispatch, including Run now, failed or cancelled rounds, even across multiple batches. The count survives pauses, edits, history clearing and restarts. Manual tests are independent of these limits.
 
 If enabled, failed checks and suspected degradation in monitor batches generate in-app alerts. Unread alerts persist with history, even while the page is closed. Deleting a batch also deletes its alert. Notifications do not leave the plugin.
 
-For a one-off test, expand **Manual fingerprint test**. Choose a provider and account above the model list, then check the models to test. Switch accounts to add the same model again and review the pairs under Detection targets. Choose Automatic routing to use the gateway's default route. Each selected pair sends three requests and uses the corresponding quota.
+## Manual test
 
-## Scheduled tests and history
+Open **Manual test** below **Account monitoring**. The provider menu in Magpie opens this page directly. Choose a provider and account above the model list, then check the models to test. Switch accounts to add the same model again and review the pairs under Detection targets. Choose Automatic routing to use the gateway's default route. Each selected pair sends three requests and uses the corresponding quota.
 
-Choose your targets and run settings, then select **Save as scheduled preset**. Set the name and interval and enable the preset under **Custom schedules**. The first run starts after one interval. Magpie can run scheduled batches while the plugin page is closed. Batches run one at a time and intervals missed while Magpie is closed are skipped.
+## History
 
-Scheduled runs show the preset name in **History**. Once the current batch finishes, **Clear history** removes all runs and keeps the presets. Temporary custom headers apply to manual runs only.
+Configure recurring tests in **Account monitoring**. Legacy custom schedules remain on disk and no longer run. Once the active batch finishes, **Clear history** removes all records and keeps monitor settings. Temporary custom headers apply to manual runs only.
 
 ## Account verdicts
 
@@ -95,7 +97,7 @@ check or download leaves any usable cache available for detection. The
 `https://lm.ikale.io/data/`; its fallback is
 `https://cdn.jsdmirror.com/npm/lmfpd-data@latest/`. These hosts see the client's
 IP address. Reference downloads carry no provider credentials, model ids,
-prompts or replies. Manual runs and enabled scheduled presets send sampling prompts
+prompts or replies. Manual runs and enabled account monitoring send sampling prompts
 through the configured gateway. See [integration.md](integration.md) for gateway
 authentication, `magpie web`, environment variables, local reference sources,
 and the explicit `--demo` fixture.

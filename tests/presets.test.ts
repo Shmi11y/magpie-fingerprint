@@ -3,11 +3,11 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
-import type { Job, Preset, PresetInput, Updates } from '../src/types';
+import type { Preset, Updates } from '../src/types';
 
 import { ACCOUNT_MONITOR_ID } from '../src/types';
 import { monitorTargets } from '../src/account-monitor';
-import { demoAccounts, demoModels } from '../src/demo';
+import { demoAccounts, demoModels, demoHistory } from '../src/demo';
 
 async function openDemo(dir: string, uiDir: string) {
   const service = await startServer({ port: 0, dataDir: dir, uiDir, demo: true });
@@ -23,94 +23,48 @@ async function openDemo(dir: string, uiDir: string) {
   return { service, api };
 }
 
-test('opens a saved preset on schedule, clears history, and skips missed runs on restart', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'fingerprint-presets-test-'));
-  const file = join(dir, 'demo-presets.json');
+test('legacy custom schedules remain on disk but cannot run or be edited', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fp-legacy-'));
   const uiDir = join(dir, 'ui');
-  const draft: PresetInput = {
-    name: 'Two demo accounts',
+  const file = join(dir, 'demo-presets.json');
+  const legacy = {
+    id: 'old-schedule',
+    name: 'legacy',
     intervalMinutes: 1,
-    config: {
-      targets: ['demo-a', 'demo-b'].map((account) => ({
-        model: 'anthropic/claude-sonnet-4.6',
-        account,
-      })),
-      api: 'auto',
-      effort: '',
-      serviceTier: 'default',
-      strict: false,
-      targetParallel: 2,
-      sampleParallel: 3,
-      deadlineSeconds: 30,
-    },
+    config: demoHistory().config,
+    nextRunAt: Date.now() - 60000,
   };
-  let service: Awaited<ReturnType<typeof startServer>> | undefined;
-  async function open() {
-    const demo = await openDemo(dir, uiDir);
-    service = demo.service;
-    return demo.api;
-  }
-  async function setDueTime(time: number) {
-    const stored = JSON.parse(await readFile(file, 'utf8')) as Preset[];
-    stored[0].nextRunAt = time;
-    await writeFile(file, JSON.stringify(stored));
-  }
+  await mkdir(uiDir);
+  await writeFile(join(uiDir, 'index.html'), '<head></head>');
+  await writeFile(file, JSON.stringify([legacy]));
+  const { service, api } = await openDemo(dir, uiDir);
   try {
-    await mkdir(uiDir);
-    await writeFile(join(uiDir, 'index.html'), '<head></head>');
-    let api = await open();
-    expect((await api('presets', 'POST', { ...draft, intervalMinutes: 0 })).status).toBe(400);
-    const created = await api('presets', 'POST', draft);
-    expect(created.status).toBe(201);
-    let preset = (await created.json()) as Preset;
-    const path = `presets/${preset.id}`;
-    expect(preset.nextRunAt).toBeNull();
-    expect(preset.config.targets.map((target) => target.accountName)).toEqual(['Demo A', 'Demo B']);
-    const before = Date.now();
-    preset = (await (await api(path, 'POST', { enabled: true })).json()) as Preset;
-    expect(preset.nextRunAt).toBeGreaterThanOrEqual(before + 60_000);
-    const paused = (await (await api(path, 'POST', { enabled: false })).json()) as Preset;
-    expect(paused.nextRunAt).toBeNull();
-    expect((await (await api('jobs')).json()) as Job[]).toHaveLength(1);
-    await api(path, 'POST', { enabled: true });
-    expect((await (await api('jobs')).json()) as Job[]).toHaveLength(1);
-
-    await service!.close();
-    await setDueTime(Date.now() + 600);
-    api = await open();
-    let job: Job | undefined;
-    for (let attempt = 0; attempt < 100 && !job; attempt++) {
-      const jobs = (await (await api('jobs')).json()) as Job[];
-      job = jobs.find((item) => item.preset?.id === preset.id);
-      if (!job) await Bun.sleep(20);
-    }
-    expect(job?.preset?.name).toBe(draft.name);
-    expect(job?.config.targets.map((target) => target.account)).toEqual(['demo-a', 'demo-b']);
-    expect((await api('jobs', 'DELETE')).status).toBe(409);
-    let cleared: Response | undefined;
-    for (let attempt = 0; attempt < 200; attempt++) {
-      cleared = await api('jobs', 'DELETE');
-      if (cleared.ok) break;
-      await Bun.sleep(20);
-    }
-    expect(cleared?.status).toBe(200);
-    const update = (await (await api('updates?since=-1')).json()) as Updates;
-    expect(update.jobs).toEqual([]);
-    expect(update.presets.map((item) => item.id)).toEqual([preset.id]);
-    expect(await readdir(join(dir, 'demo-jobs'))).toEqual([]);
-
-    await service!.close();
-    await setDueTime(Date.now() - 180_000);
-    const restartedAt = Date.now();
-    api = await open();
-    const afterRestart = (await (await api('updates?since=-1')).json()) as Updates;
-    expect(afterRestart.presets[0].nextRunAt).toBeGreaterThanOrEqual(restartedAt + 60_000);
-    expect(afterRestart.jobs).toEqual([]);
+    const state = (await (await api('bootstrap')).json()) as Updates;
+    expect(state.presets).toEqual([]);
+    expect((await api('presets', 'POST', legacy)).status).toBe(404);
+    expect((await api('presets/' + legacy.id, 'POST', { enabled: true })).status).toBe(404);
+    expect((await api('presets/' + legacy.id, 'DELETE')).status).toBe(404);
+    expect(
+      (
+        await api('monitor', 'POST', {
+          action: 'save',
+          models: [demoModels[0].id],
+          intervalMinutes: 60,
+        })
+      ).ok,
+    ).toBe(true);
+    expect((await api('monitor', 'POST', { action: 'pause' })).ok).toBe(true);
+    const after = (await (await api('updates?since=-1')).json()) as Updates;
+    expect(after.presets.map((p) => p.id)).toEqual([ACCOUNT_MONITOR_ID]);
+    expect(after.presets[0].nextRunAt).toBeNull();
+    expect(after.jobs?.some((j) => j.preset?.id === legacy.id)).toBe(false);
+    const stored = JSON.parse(await readFile(file, 'utf8'));
+    expect(stored.find((item: Preset) => item.id === legacy.id)).toEqual(legacy);
   } finally {
-    await service?.close();
+    await service.close();
     await rm(dir, { recursive: true, force: true });
   }
-}, 10_000);
+});
 
 test('rebuilds the monitored pairs from available models and current accounts without truncation', () => {
   const ids = [demoModels[0].id, demoModels[1].id, 'missing/model'];
@@ -155,7 +109,8 @@ test('monitor starts immediately, persists verdicts, pauses, and refreshes once 
     expect((await post(draft)).ok).toBe(true);
     await waitFor(async () => (await monitorJobs()).length === 1);
     expect((await post({ action: 'run' })).status).toBe(409);
-    expect((await api('presets/' + ACCOUNT_MONITOR_ID, 'DELETE')).status).toBe(400);
+    expect((await api('jobs', 'DELETE')).status).toBe(409);
+    expect((await api('presets/' + ACCOUNT_MONITOR_ID, 'DELETE')).status).toBe(404);
     await waitFor(async () => !(await state()).monitorRunning);
     const [job] = await monitorJobs();
     expect(job.config.targets.map((t) => t.account)).toEqual(['demo-a', 'demo-b', 'demo-c']);
@@ -211,6 +166,10 @@ test('monitor budget survives edits, pause, clearing history and restart', async
     expect(updated?.jobs?.[0].results[1].verdict?.automatic).toBe('degraded');
     const day = updated!.presets[0].usage!.day;
     expect((await api('jobs', 'DELETE')).ok).toBe(true);
+    const cleared = (await (await api('updates?since=-1')).json()) as Updates;
+    expect(cleared.jobs).toEqual([]);
+    expect(cleared.presets).toEqual(updated!.presets);
+    expect(await readdir(join(dir, 'demo-jobs'))).toEqual([]);
     await post({ action: 'pause' });
     await post(draft);
     await service.close();

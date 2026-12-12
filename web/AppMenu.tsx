@@ -7,13 +7,21 @@ export type AppMenuOption = { value: string; label: string };
 type AppMenuProps = {
   label: string;
   value: string;
+  placeholder?: string;
   options: AppMenuOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
 };
 
 /** A Magpie-style listbox trigger, with native keyboard semantics. */
-export function AppMenu({ label, value, options, onChange, disabled = false }: AppMenuProps) {
+export function AppMenu({
+  label,
+  value,
+  placeholder,
+  options,
+  onChange,
+  disabled = false,
+}: AppMenuProps) {
   const id = useId();
   const listId = `app-menu-${id.replace(/:/g, '')}`;
   const root = useRef<HTMLDivElement>(null);
@@ -171,7 +179,9 @@ export function AppMenu({ label, value, options, onChange, disabled = false }: A
           }
         }}
       >
-        <span>{options.find((option) => option.value === value)?.label ?? value}</span>
+        <span>
+          {options.find((option) => option.value === value)?.label ?? placeholder ?? value}
+        </span>
         <span className="app-menu-chevron" aria-hidden="true">
           ⌄
         </span>

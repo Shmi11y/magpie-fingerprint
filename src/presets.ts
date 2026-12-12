@@ -1,9 +1,6 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { ACCOUNT_MONITOR_ID, MAX_INTERVAL_MINUTES, type Preset, type PresetInput } from './types';
 
-export const nextPresetTime = (preset: PresetInput, now = Date.now()) =>
-  now + preset.intervalMinutes * 60_000;
-
 export function presetInput(value: Partial<PresetInput>): PresetInput {
   const { name, intervalMinutes, config } = value;
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 80)
@@ -26,7 +23,8 @@ export class Presets {
   constructor(private readonly file: string) {}
 
   list() {
-    return this.items;
+    // Preserve legacy custom entries on disk without exposing or scheduling them.
+    return this.items.filter((item) => item.id === ACCOUNT_MONITOR_ID);
   }
 
   get(id: string) {
@@ -34,9 +32,9 @@ export class Presets {
   }
 
   next() {
-    return this.items
-      .filter((preset): preset is Preset & { nextRunAt: number } => preset.nextRunAt !== null)
-      .sort((a, b) => a.nextRunAt - b.nextRunAt)[0];
+    const monitor = this.get(ACCOUNT_MONITOR_ID);
+    if (!monitor || monitor.nextRunAt === null) return;
+    return monitor as Preset & { nextRunAt: number };
   }
 
   async load() {
@@ -48,7 +46,6 @@ export class Presets {
       throw error;
     }
     if (!Array.isArray(stored)) throw new Error('Invalid preset file.');
-    const now = Date.now();
     for (const preset of stored) {
       presetInput(preset);
       if (
@@ -58,17 +55,7 @@ export class Presets {
       )
         throw new Error('Invalid preset file.');
     }
-    if (stored.some((preset) => preset.nextRunAt !== null && preset.nextRunAt <= now)) {
-      // Skip missed custom runs. A due monitor refreshes once on startup.
-      stored = stored.map((preset) =>
-        preset.nextRunAt !== null && preset.nextRunAt <= now && preset.id !== ACCOUNT_MONITOR_ID
-          ? { ...preset, nextRunAt: nextPresetTime(preset, now) }
-          : preset,
-      );
-      await this.write(stored);
-    } else {
-      this.items = stored;
-    }
+    this.items = stored;
   }
 
   update(

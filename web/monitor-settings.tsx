@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { MAX_INTERVAL_MINUTES, type Account, type Model, type Preset } from '../src/types';
 import { monitorTargets } from '../src/account-monitor';
 import type { Locale } from './locale';
+import { AppMenu } from './AppMenu';
 
 export type MonitorAction =
   | { action: 'save'; models: string[]; intervalMinutes: number; policy: MonitorPolicy }
@@ -36,13 +37,16 @@ export function MonitorSettings({
   const next = monitor ? permittedTime(monitor, Date.now()) : 0;
   const outside = next > Date.now();
   const [busy, setBusy] = useState(false);
-  const providers = [...new Set(accounts.map(({ provider }) => provider))];
-  const defaultIds = providers.flatMap(
-    (provider) => models.find((model) => model.provider === provider)?.id ?? [],
+  const [provider, setProvider] = useState('');
+  const providers = [...new Set(accounts.map((a) => a.provider))].sort(
+    (a, b) => Number(b.toLowerCase() === 'codex') - Number(a.toLowerCase() === 'codex'),
   );
-  const selectedIds = (draft?.ids ?? monitor?.monitorModels ?? defaultIds).filter((id) =>
-    models.some((model) => model.id === id),
+  const selected = (draft?.ids ?? monitor?.monitorModels ?? []).flatMap(
+    (id) => models.find((m) => m.id === id) ?? [],
   );
+  const selectedIds = selected.map((m) => m.id);
+  const providerModels = models.filter((m) => m.provider === provider);
+  const available = providerModels.filter((m) => !selectedIds.includes(m.id));
   const minutes = draft?.minutes ?? String(monitor?.intervalMinutes ?? 60);
   const targets = monitorTargets(selectedIds, models, accounts);
   const covered = new Set(
@@ -139,48 +143,92 @@ export function MonitorSettings({
           >
             <p className="muted-line">
               {tr(
-                '插件服务运行时，每轮会检测所选模型对应提供商的全部可识别账号。新加入的账号会在下一轮自动纳入。',
-                '外掛服務執行時，每輪會檢測所選模型對應提供者的全部可識別帳號。新加入的帳號會在下一輪自動納入。',
-                'While the service runs, each round checks all discoverable accounts for the selected models. New accounts join on the next round.',
+                '每轮只检测已选模型，覆盖对应供应商的全部账号。新账号从下一轮加入。',
+                '每輪只檢測已選模型，涵蓋對應供應商的所有帳號。新帳號從下一輪加入。',
+                'Each selected model runs on all accounts for its provider. New accounts join the next round.',
               )}
             </p>
             <div className="monitor-models">
-              {providers.map((provider) => {
-                const options = models.filter((model) => model.provider === provider);
-                const count = accounts.filter((account) => account.provider === provider).length;
-                return (
-                  <details key={provider} className="monitor-provider" open={!monitor || undefined}>
-                    <summary>
-                      {provider} · {count}{' '}
-                      {tr('个账号', '個帳號', count === 1 ? 'account' : 'accounts')}
-                    </summary>
-                    {options.length ? (
-                      options.map((model) => (
-                        <label key={model.id}>
-                          <input
-                            type="checkbox"
-                            checked={selectedIds.includes(model.id)}
-                            onChange={(event) =>
-                              setDraft({
-                                ids: event.target.checked
-                                  ? [...selectedIds, model.id]
-                                  : selectedIds.filter((id) => id !== model.id),
-                                minutes,
-                              })
-                            }
-                          />
-                          <span title={model.id}>{model.name}</span>
-                        </label>
-                      ))
-                    ) : (
-                      <p className="muted-line">
-                        {tr('暂无可检测模型', '暫無可檢測模型', 'No available models')}
-                      </p>
-                    )}
-                  </details>
-                );
-              })}
+              <div className="catalog-field">
+                <span>{tr('模型供应商', '模型供應商', 'Provider')}</span>
+                <AppMenu
+                  label={tr('模型供应商', '模型供應商', 'Provider')}
+                  value={provider}
+                  placeholder={
+                    providers.length
+                      ? tr('请选择供应商', '請選擇供應商', 'Choose a provider')
+                      : tr('暂无可用账号', '暫無可用帳號', 'No available accounts')
+                  }
+                  disabled={!providers.length}
+                  options={providers.map((name) => {
+                    const count = accounts.filter((a) => a.provider === name).length;
+                    return {
+                      value: name,
+                      label:
+                        name +
+                        ' · ' +
+                        count +
+                        ' ' +
+                        tr('个账号', '個帳號', count === 1 ? 'account' : 'accounts'),
+                    };
+                  })}
+                  onChange={setProvider}
+                />
+              </div>
+              {provider && (
+                <div className="catalog-field">
+                  <span>{tr('监测模型', '監測模型', 'Models')}</span>
+                  <AppMenu
+                    label={tr('监测模型', '監測模型', 'Models')}
+                    value=""
+                    placeholder={
+                      !providerModels.length
+                        ? tr('暂无可检测模型', '暫無可檢測模型', 'No available models')
+                        : !available.length
+                          ? tr(
+                              '该供应商的模型已全部添加',
+                              '該供應商的模型已全部加入',
+                              'All models added',
+                            )
+                          : tr(
+                              '选择模型，可添加多个',
+                              '選擇模型，可加入多個',
+                              'Choose a model to add',
+                            )
+                    }
+                    disabled={!available.length}
+                    options={available.map((model) => ({ value: model.id, label: model.name }))}
+                    onChange={(id) => setDraft({ ids: [...selectedIds, id], minutes })}
+                  />
+                </div>
+              )}
             </div>
+            {selected.length > 0 && (
+              <div
+                className="monitor-selected"
+                aria-label={tr('已选模型', '已選模型', 'Selected models')}
+                role="group"
+              >
+                {selected.map((model) => (
+                  <button
+                    key={model.id}
+                    type="button"
+                    title={model.id}
+                    aria-label={
+                      tr('移除', '移除', 'Remove') + ' ' + model.provider + ' · ' + model.name
+                    }
+                    onClick={() =>
+                      setDraft({ ids: selectedIds.filter((id) => id !== model.id), minutes })
+                    }
+                  >
+                    <span>
+                      {model.provider} · {model.name}
+                    </span>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="policy-grid">
               <label>
                 {tr('每日上限（轮）', '每日上限（輪）', 'Rounds per day')}

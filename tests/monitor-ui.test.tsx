@@ -28,7 +28,7 @@ test('dashboard prioritizes abnormal accounts, follows manual overrides and flag
   expect(render()).toContain('正常 · 2');
 });
 
-test('first setup previews quota and covers all providers with an available model', () => {
+test('first setup requires an explicit provider and model before any account is included', () => {
   const html = renderToStaticMarkup(
     <MonitorSettings
       accounts={demoAccounts}
@@ -39,8 +39,38 @@ test('first setup previews quota and covers all providers with an available mode
       onAction={async () => false}
     />,
   );
-  expect(html).toContain('覆盖 3/3 个账号 · 每轮 9 次请求');
+  expect(html).toContain('请选择供应商');
+  expect(html).not.toContain('监测模型');
+  expect(html).not.toContain(demoModels[0].name);
+  expect(html).toContain('覆盖 0/3 个账号 · 每轮 0 次请求');
+  expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
   expect(html).toContain('保存并开始首轮');
+});
+
+test('saved models remain visible and counted across providers before opening the picker', () => {
+  const monitor: Preset = {
+    id: 'account-monitor',
+    name: 'demo',
+    config: demoHistory().config,
+    intervalMinutes: 60,
+    nextRunAt: null,
+    monitorModels: demoModels.slice(0, 2).map((m) => m.id),
+  };
+  const html = renderToStaticMarkup(
+    <MonitorSettings
+      accounts={demoAccounts}
+      models={demoModels}
+      monitor={monitor}
+      running={false}
+      ready
+      locale="zh-Hans"
+      onAction={async () => false}
+    />,
+  );
+  expect(html).not.toContain('监测模型');
+  expect(html).toContain('移除 anthropic · Claude Sonnet 4.6');
+  expect(html).toContain('移除 openai · GPT-5.5');
+  expect(html).toContain('覆盖 3/3 个账号 · 每轮 9 次请求');
 });
 
 import { readPolicy, nextRound, permittedTime, reserveRound } from '../src/monitor-policy';

@@ -22,9 +22,9 @@ import {
   type RemoteBank,
 } from './reference-bank';
 import { serviceIdentity, VERSION } from './service-identity';
-import { createJob, normalizeRunConfig, runJob } from './detector';
+import { createJob, runJob } from './detector';
 import { addAccountVerdicts, MANUAL_VERDICTS } from './verdict';
-import { nextPresetTime, presetInput, Presets } from './presets';
+import { presetInput, Presets } from './presets';
 import { readPolicy, reserveRound, nextRound, permittedTime } from './monitor-policy';
 import { monitorTargets } from './account-monitor';
 import { ACCOUNT_MONITOR_ID, MAX_TARGETS } from './types';
@@ -36,7 +36,6 @@ import type {
   ManualVerdict,
   Model,
   Preset,
-  PresetInput,
   Provenance,
   RunConfig,
   TargetResult,
@@ -674,7 +673,7 @@ export async function startServer(input: Options = {}) {
           return;
         }
         creatingJob = true;
-        scheduleAttempt = runDuePreset()
+        scheduleAttempt = runDueMonitor()
           .catch((error) => {
             console.warn(`Fingerprint schedule: ${gateway.redact(error)}`);
           })
@@ -689,36 +688,27 @@ export async function startServer(input: Options = {}) {
     scheduleTimer.unref();
   }
 
-  async function runDuePreset() {
+  async function runDueMonitor() {
     const next = presets.next();
     const now = Date.now();
     if (!next || next.nextRunAt > now) return;
     // Persist the next due time before dispatch so a restart cannot repeat this slot.
-    const isMonitor = next.id === ACCOUNT_MONITOR_ID;
-    const deferred = isMonitor && permittedTime(next, now) > now;
-    const claimed = isMonitor
-      ? reserveRound(next, now)
-      : {
-          ...next,
-          nextRunAt: nextPresetTime(next, now),
-          lastAttemptAt: now,
-          error: undefined,
-        };
+    const deferred = permittedTime(next, now) > now;
+    const claimed = reserveRound(next, now);
     const result = await presets.update(next.id, (current) =>
       current === next ? claimed : current,
     );
     if (deferred || result !== claimed || presets.get(next.id) !== claimed || closed) return;
-    monitorRunning = claimed.id === ACCOUNT_MONITOR_ID;
+    monitorRunning = true;
     try {
-      if (monitorRunning) await runMonitor(claimed);
-      else await queueJob(claimed.config, {}, claimed);
+      await runMonitor(claimed);
     } catch (error) {
       if (!closed)
         await presets.update(claimed.id, (current) =>
           current === claimed ? { ...claimed, error: gateway.redact(error) } : current,
         );
     } finally {
-      if (monitorRunning && !closed) {
+      if (!closed) {
         const finish = Date.now();
         await presets
           .update(claimed.id, (current) =>
@@ -804,12 +794,6 @@ export async function startServer(input: Options = {}) {
     });
   }
 
-  async function readPreset(value: Partial<PresetInput>) {
-    const input = presetInput(value);
-    const cat = await catalog();
-    if (catalogError) throw new RequestError(catalogError, 503);
-    return { ...input, config: normalizeRunConfig(input.config, cat.models, cat.accounts) };
-  }
   const uiDir =
     opt.uiDir || resolve(import.meta.dir, import.meta.dir.endsWith('/src') ? '../dist/ui' : 'ui');
   let server: ReturnType<typeof Bun.serve>;
@@ -889,43 +873,6 @@ export async function startServer(input: Options = {}) {
               const monitor = await changeMonitor(JSON.parse(await boundedText(req, 16384)));
               armSchedule();
               response = json(monitor);
-            } else if (path === '/api/presets' && req.method === 'POST') {
-              const draft = await readPreset(JSON.parse(await boundedText(req, 16384)));
-              const id = uuid();
-              const preset = await presets.update(id, () => ({ ...draft, id, nextRunAt: null }));
-              response = json(preset, 201);
-            } else if (/^\/api\/presets\/[\w-]+$/.test(path)) {
-              const id = path.split('/').at(-1)!;
-              if (id === ACCOUNT_MONITOR_ID)
-                throw new RequestError('Use the account monitor settings.', 400);
-              if (req.method === 'POST') {
-                const body = JSON.parse(await boundedText(req, 16384));
-                const draft =
-                  typeof body?.enabled === 'boolean' ? undefined : await readPreset(body);
-                const updated = await presets.update(id, (current) => {
-                  if (!current) throw new RequestError('Preset not found.', 404);
-                  if (!draft) {
-                    if (body.enabled === (current.nextRunAt !== null)) return current;
-                    return {
-                      ...current,
-                      nextRunAt: body.enabled ? nextPresetTime(current) : null,
-                      error: undefined,
-                    };
-                  }
-                  return {
-                    ...current,
-                    ...draft,
-                    nextRunAt: current.nextRunAt === null ? null : nextPresetTime(draft),
-                    error: undefined,
-                  };
-                });
-                armSchedule();
-                response = json(updated);
-              } else if (req.method === 'DELETE') {
-                await presets.update(id, () => undefined);
-                armSchedule();
-                response = json({ ok: true });
-              } else response = json({ error: 'Method not allowed' }, 405);
             } else if (path === '/api/jobs' && req.method === 'DELETE') {
               if (busy())
                 return json(

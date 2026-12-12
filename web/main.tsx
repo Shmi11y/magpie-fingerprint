@@ -4,7 +4,6 @@ import { homepage, version as buildVersion } from '../package.json';
 import {
   SquaresFour,
   Fingerprint,
-  Clock,
   Info,
   ArrowClockwise,
   ArrowSquareOut,
@@ -39,14 +38,13 @@ import type {
   ManualVerdict,
   Model,
   Preset,
-  PresetInput,
   RunConfig,
   RunRequest,
   Target,
   TargetResult,
   Updates,
 } from '../src/types';
-import { MAX_INTERVAL_MINUTES, MAX_TARGETS } from '../src/types';
+import { MAX_TARGETS } from '../src/types';
 import { resolveAccount } from '../src/accounts';
 import { parseRequestHeaders } from '../src/request-headers';
 import { headerPresets, presetHeaderText } from '../src/header-presets';
@@ -256,8 +254,7 @@ const stateLabel = (t: Text, state: string) =>
   })[state] || state;
 const localize = (t: Text, hans: string, hant: string, english: string) =>
   t.locale === 'en' ? english : t.locale === 'zh-Hant' ? hant : hans;
-type PresetDraft = PresetInput & { id?: string };
-const sections = ['detect', 'history', 'about'] as const;
+const sections = ['detect', 'manual', 'history', 'about'] as const;
 
 function App() {
   const [lang, setLang] = useState<Locale>(() => {
@@ -285,10 +282,7 @@ function App() {
   const [section, setSection] = useState<(typeof sections)[number]>('detect');
   const [job, setJob] = useState<Job | null>(null);
   const [history, setHistory] = useState<Job[]>([]);
-  const [presets, setPresets] = useState<Preset[]>([]);
-  const [presetDraft, setPresetDraft] = useState<PresetDraft | null>(null);
-  const [editingTargets, setEditingTargets] = useState<PresetDraft | null>(null);
-  const [presetBusy, setPresetBusy] = useState(false);
+  const [monitor, setMonitor] = useState<Preset>();
   const [clearingHistory, setClearingHistory] = useState(false);
   const historyRevision = useRef(-1);
   const updatesEpoch = useRef(0);
@@ -320,8 +314,6 @@ function App() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [monitorRunning, setMonitorRunning] = useState(false);
-  const [manualOpen, setManualOpen] = useState(false);
-  const [presetsOpen, setPresetsOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [checkingBank, setCheckingBank] = useState(false);
   const bankCheckInFlight = useRef(false);
@@ -355,11 +347,10 @@ function App() {
       if (e.source !== window.parent) return;
       const m = e.data;
       if (m?.magpie === 1 && m.event === 'action' && m.data?.provider?.id) {
-        setManualOpen(true);
         setProvider(m.data.provider.id);
         setAccountChoice('');
         setManualAccount('');
-        setSection('detect');
+        setSection('manual');
       }
     };
     window.addEventListener('message', onMessage);
@@ -405,7 +396,7 @@ function App() {
   };
   const applyUpdates = (data: Updates) => {
     if (data.historyRevision < historyRevision.current) return;
-    setPresets(data.presets);
+    setMonitor(data.presets.find((p) => p.id === ACCOUNT_MONITOR_ID));
     setMonitorRunning(data.monitorRunning);
     const catalog = data.catalog;
     if (catalog)
@@ -432,7 +423,7 @@ function App() {
       setBoot(b);
       if (epoch === updatesEpoch.current) applyUpdates(b);
       if (window.__FINGERPRINT__?.initialProvider) {
-        setManualOpen(true);
+        setSection('manual');
         setProvider(window.__FINGERPRINT__.initialProvider);
         setAccountChoice('');
         setManualAccount('');
@@ -685,42 +676,6 @@ function App() {
       setClearingHistory(false);
     }
   };
-  const changePreset = async (
-    id: string | undefined,
-    input: PresetInput | { enabled: boolean } | null,
-  ) => {
-    setPresetBusy(true);
-    setError('');
-    updatesEpoch.current++;
-    try {
-      const item = await api<Preset | { ok: true }>(id ? `api/presets/${id}` : 'api/presets', {
-        method: input ? 'POST' : 'DELETE',
-        ...(input ? { body: JSON.stringify(input) } : {}),
-      });
-      setPresets((current) => {
-        if (!('id' in item)) return current.filter((preset) => preset.id !== id);
-        return id
-          ? current.map((preset) => (preset.id === id ? item : preset))
-          : [...current, item];
-      });
-      return true;
-    } catch (e) {
-      setError(String(e));
-      return false;
-    } finally {
-      updatesEpoch.current++;
-      setPresetBusy(false);
-    }
-  };
-  const monitor = presets.find((p) => p.id === ACCOUNT_MONITOR_ID);
-  const customPresets = presets.filter((p) => p.id !== ACCOUNT_MONITOR_ID);
-
-  const scrollPanel = (id: string) =>
-    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }));
-  const openManual = () => {
-    setManualOpen(true);
-    scrollPanel('manual-check');
-  };
   const changeMonitor = async (action: MonitorAction) => {
     setError('');
     updatesEpoch.current++;
@@ -729,7 +684,7 @@ function App() {
         method: 'POST',
         body: JSON.stringify(action),
       });
-      setPresets((current) => [...current.filter((p) => p.id !== item.id), item]);
+      setMonitor(item);
       setScheduleRefresh((v) => v + 1);
       return true;
     } catch (e) {
@@ -738,17 +693,6 @@ function App() {
     } finally {
       updatesEpoch.current++;
     }
-  };
-  const editPresetTargets = (draft: PresetDraft) => {
-    const { targets, ...settings } = draft.config;
-    setSelected(targets);
-    setConfig(settings);
-    setProvider('all');
-    setAccountChoice('');
-    setManualAccount('');
-    setEditingTargets(draft);
-    openManual();
-    setSection('detect');
   };
   return (
     <div className={`app-shell ${embedded ? 'embedded' : 'standalone'}`}>
@@ -796,6 +740,17 @@ function App() {
             <SquaresFour size={16} /> {localize(t, '账号监测', '帳號監測', 'Account monitoring')}
           </button>
           <button
+            className={`opt ${section === 'manual' ? 'on' : ''}`}
+            id="tab-manual"
+            role="tab"
+            aria-selected={section === 'manual'}
+            aria-controls="fingerprint-panel"
+            tabIndex={section === 'manual' ? 0 : -1}
+            onClick={() => setSection('manual')}
+          >
+            <Fingerprint size={16} /> {localize(t, '手动检测', '手動檢測', 'Manual test')}
+          </button>
+          <button
             className={`opt ${section === 'history' ? 'on' : ''}`}
             id="tab-history"
             role="tab"
@@ -819,42 +774,6 @@ function App() {
             <Info size={16} /> {t.about}
           </button>
         </nav>
-        <div className="lab-jumps">
-          <button
-            onClick={() => {
-              setSection('detect');
-              openManual();
-            }}
-          >
-            <Fingerprint size={16} />
-            {localize(t, '手动检测', '手動檢測', 'Manual test')}
-          </button>
-          <button
-            onClick={() => {
-              setSection('detect');
-              requestAnimationFrame(() => {
-                const panel = document.querySelector<HTMLDetailsElement>('.monitor-setup');
-                if (panel) {
-                  panel.open = true;
-                  panel.scrollIntoView({ block: 'start' });
-                }
-              });
-            }}
-          >
-            <Clock size={16} />
-            {localize(t, '定时设置', '定時設定', 'Schedule')}
-          </button>
-          <button
-            onClick={() => {
-              setSection('detect');
-              setPresetsOpen(true);
-              scrollPanel('custom-presets');
-            }}
-          >
-            <SlidersHorizontal size={16} />
-            {localize(t, '自定义预设', '自訂預設', 'Presets')}
-          </button>
-        </div>
         <div className="page-status">
           {boot?.demo ? (
             <span className="badge">{t.demo}</span>
@@ -918,9 +837,13 @@ function App() {
         role="tabpanel"
         aria-labelledby={`tab-${section}`}
       >
-        {section === 'detect' && (
+        {(section === 'detect' || section === 'manual') && (
           <header className="lab-flex lab-heading">
-            <h1>{localize(t, '账号看板', '帳號看板', 'Account overview')}</h1>
+            <h1>
+              {section === 'manual'
+                ? localize(t, '手动检测', '手動檢測', 'Manual test')
+                : localize(t, '账号看板', '帳號看板', 'Account overview')}
+            </h1>
             <small>
               {boot?.bank?.modelCount != null
                 ? localize(t, '参考库', '參考庫', 'Reference') +
@@ -955,7 +878,7 @@ function App() {
           />
         ) : section === 'about' ? (
           <About t={t} version={boot?.version ?? buildVersion} />
-        ) : (
+        ) : section === 'detect' ? (
           <div className="monitor-workspace">
             {boot && (
               <>
@@ -993,682 +916,600 @@ function App() {
                 />
               </>
             )}
-            <details
-              className="monitor-extra"
-              id="manual-check"
-              open={manualOpen}
-              onToggle={(e) => setManualOpen(e.currentTarget.open)}
-            >
-              <summary>
-                {localize(t, '手动指纹检测', '手動指紋檢測', 'Manual fingerprint test')}
-              </summary>
-              <div className="workspace-grid">
-                <section className="list panel models-panel">
+          </div>
+        ) : (
+          <div className="manual-workspace">
+            <div className="workspace-grid">
+              <section className="list panel models-panel">
+                <div className="panel-title">
+                  <Stack size={19} aria-hidden="true" />
+                  <h2>{localize(t, '模型与账号', '模型與帳號', 'Models and accounts')}</h2>
+                </div>
+                <div className="catalog-controls">
+                  <div className="catalog-filters">
+                    <div className="catalog-field">
+                      <span>{t.provider}</span>
+                      <AppMenu
+                        label={t.provider}
+                        value={provider}
+                        options={providers.map((p) => ({
+                          value: p,
+                          label:
+                            p === 'all'
+                              ? localize(t, '全部提供商', '全部提供者', 'All providers')
+                              : p,
+                        }))}
+                        onChange={(value) => {
+                          setProvider(value);
+                          setAccountChoice('');
+                          setManualAccount('');
+                        }}
+                      />
+                    </div>
+                    <div className="catalog-field">
+                      <span>{t.account}</span>
+                      <AppMenu
+                        label={t.account}
+                        value={accountChoice}
+                        disabled={provider === 'all'}
+                        options={[
+                          { value: '', label: defaultAccount },
+                          ...providerAccounts.map((a) => ({
+                            value: `id:${a.id}`,
+                            label: targetAccountLabel(t, a.id, a.name),
+                          })),
+                          {
+                            value: 'manual',
+                            label: localize(
+                              t,
+                              '手动输入账号',
+                              '手動輸入帳號',
+                              'Enter account manually',
+                            ),
+                          },
+                        ]}
+                        onChange={setAccountChoice}
+                      />
+                    </div>
+                  </div>
+                  {accountChoice === 'manual' && (
+                    <input
+                      aria-label={localize(
+                        t,
+                        '账号 ID 或名称',
+                        '帳號 ID 或名稱',
+                        'Account ID or name',
+                      )}
+                      placeholder={localize(
+                        t,
+                        '账号 ID 或名称',
+                        '帳號 ID 或名稱',
+                        'Account ID or name',
+                      )}
+                      value={manualAccount}
+                      maxLength={256}
+                      onChange={(e) => setManualAccount(e.target.value)}
+                    />
+                  )}
+                  <small className="catalog-hint">
+                    {provider === 'all'
+                      ? localize(
+                          t,
+                          '选择提供商后可指定账号。',
+                          '選擇提供者後可指定帳號。',
+                          'Select a provider to pin an account.',
+                        )
+                      : localize(
+                          t,
+                          '切换账号后可再次勾选同一模型，已选目标会保留。',
+                          '切換帳號後可再次勾選同一模型，已選目標會保留。',
+                          'Switch accounts to select the same model again. Earlier selections stay in the batch.',
+                        )}
+                  </small>
+                  <div className="search">
+                    <MagnifyingGlass size={17} />
+                    <input
+                      placeholder={t.search}
+                      aria-label={t.search}
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="catalog-count">
+                  <span>{localize(t, '匹配模型', '符合模型', 'Matching models')}</span>
+                  <strong>{filtered.length}</strong>
+                </div>
+                <div className="model-list">
+                  {filtered.length ? (
+                    filtered.map((m) => {
+                      const checked =
+                        accountReady && selectedKeys.has(targetKey({ model: m.id, account }));
+                      return (
+                        <label
+                          className={`row model model-row ${checked ? 'selected' : ''}`}
+                          key={m.id}
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={`${m.name} · ${m.id} · ${targetAccountLabel(t, account, matchedAccount?.name)}`}
+                            checked={checked}
+                            disabled={!accountReady || (!checked && selected.length >= MAX_TARGETS)}
+                            onChange={(e) => toggleTarget(m.id, e.target.checked)}
+                          />
+                          <span className="who model-name">
+                            <strong className="name">{m.name}</strong>
+                            <small className="sub">{m.id}</small>
+                          </span>
+                          <span className="model-endpoint">
+                            {m.nativeEndpoints?.[0]?.replace('/v1/', '') || 'chat'}
+                          </span>
+                        </label>
+                      );
+                    })
+                  ) : (
+                    <div className="empty-state">
+                      <List size={26} />
+                      <p>
+                        {boot
+                          ? t.noModels
+                          : localize(
+                              t,
+                              '正在加载模型与参考库…',
+                              '正在載入模型與參考庫…',
+                              'Loading models and reference data…',
+                            )}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </section>
+              <div className="batch-column">
+                <section className="list panel batch-panel" aria-labelledby="batch-heading">
                   <div className="panel-title">
-                    <Stack size={19} aria-hidden="true" />
-                    <h2>{localize(t, '模型与账号', '模型與帳號', 'Models and accounts')}</h2>
+                    <ListChecks size={19} aria-hidden="true" />
+                    <h2 id="batch-heading">
+                      {localize(t, '本批待测', '本批待測', 'Detection targets')}
+                    </h2>
+                    <span className="selection-count" aria-live="polite">
+                      {selected.length} / {MAX_TARGETS}
+                    </span>
+                    <button
+                      className="text ghost-button"
+                      onClick={() => setSelected([])}
+                      disabled={!selected.length}
+                    >
+                      {t.clear}
+                    </button>
                   </div>
-                  <div className="catalog-controls">
-                    <div className="catalog-filters">
-                      <div className="catalog-field">
-                        <span>{t.provider}</span>
-                        <AppMenu
-                          label={t.provider}
-                          value={provider}
-                          options={providers.map((p) => ({
-                            value: p,
-                            label:
-                              p === 'all'
-                                ? localize(t, '全部提供商', '全部提供者', 'All providers')
-                                : p,
-                          }))}
-                          onChange={(value) => {
-                            setProvider(value);
-                            setAccountChoice('');
-                            setManualAccount('');
-                          }}
-                        />
-                      </div>
-                      <div className="catalog-field">
-                        <span>{t.account}</span>
-                        <AppMenu
-                          label={t.account}
-                          value={accountChoice}
-                          disabled={provider === 'all'}
-                          options={[
-                            { value: '', label: defaultAccount },
-                            ...providerAccounts.map((a) => ({
-                              value: `id:${a.id}`,
-                              label: targetAccountLabel(t, a.id, a.name),
-                            })),
-                            {
-                              value: 'manual',
-                              label: localize(
-                                t,
-                                '手动输入账号',
-                                '手動輸入帳號',
-                                'Enter account manually',
-                              ),
-                            },
-                          ]}
-                          onChange={setAccountChoice}
-                        />
-                      </div>
+                  {selected.length ? (
+                    <div className="selected-targets">
+                      <ul>
+                        {selected.map((target) => {
+                          const key = targetKey(target);
+                          const account = targetAccountLabel(t, target.account, target.accountName);
+                          return (
+                            <li key={key}>
+                              <span className="model-name">
+                                <strong title={target.model}>
+                                  {modelNames.get(target.model) ?? target.model}
+                                </strong>
+                                <small title={account}>{account}</small>
+                              </span>
+                              <button
+                                className="text ghost-button"
+                                type="button"
+                                aria-label={`${localize(t, '移除', '移除', 'Remove')} ${target.model} · ${account}`}
+                                onClick={() =>
+                                  setSelected((current) =>
+                                    current.filter((item) => targetKey(item) !== key),
+                                  )
+                                }
+                              >
+                                <X size={15} aria-hidden="true" />
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     </div>
-                    {accountChoice === 'manual' && (
-                      <input
-                        aria-label={localize(
+                  ) : (
+                    <div className="queue-empty">
+                      <ListChecks size={23} aria-hidden="true" />
+                      <p>
+                        {localize(
                           t,
-                          '账号 ID 或名称',
-                          '帳號 ID 或名稱',
-                          'Account ID or name',
+                          '勾选要检测的模型。',
+                          '勾選要檢測的模型。',
+                          'Select a model to add it to the batch.',
                         )}
-                        placeholder={localize(
+                      </p>
+                    </div>
+                  )}
+                  <div className="run-footer">
+                    <div className="request-estimate">
+                      <span>{t.estimated}</span>
+                      <strong>{estimate}</strong>
+                    </div>
+                    <div className="batch-actions">
+                      <button
+                        className="primary-button"
+                        disabled={
+                          !selected.length ||
+                          !configValid ||
+                          !!headerConfig.error ||
+                          monitorRunning ||
+                          starting ||
+                          history.some((j) => !terminal(j.state))
+                        }
+                        onClick={start}
+                      >
+                        <Play size={17} weight="fill" />
+                        {t.start}
+                      </button>
+                    </div>
+                    {headerText.trim() && (
+                      <small>
+                        {localize(
                           t,
-                          '账号 ID 或名称',
-                          '帳號 ID 或名稱',
-                          'Account ID or name',
+                          '临时请求头仅用于手动检测。',
+                          '臨時請求標頭僅用於手動檢測。',
+                          'Temporary headers apply to manual tests only.',
                         )}
-                        value={manualAccount}
-                        maxLength={256}
-                        onChange={(e) => setManualAccount(e.target.value)}
-                      />
+                      </small>
                     )}
-                    <small className="catalog-hint">
-                      {provider === 'all'
-                        ? localize(
-                            t,
-                            '选择提供商后可指定账号。',
-                            '選擇提供者後可指定帳號。',
-                            'Select a provider to pin an account.',
-                          )
-                        : localize(
-                            t,
-                            '切换账号后可再次勾选同一模型，已选目标会保留。',
-                            '切換帳號後可再次勾選同一模型，已選目標會保留。',
-                            'Switch accounts to select the same model again. Earlier selections stay in the batch.',
-                          )}
-                    </small>
-                    <div className="search">
-                      <MagnifyingGlass size={17} />
-                      <input
-                        placeholder={t.search}
-                        aria-label={t.search}
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                  <div className="catalog-count">
-                    <span>{localize(t, '匹配模型', '符合模型', 'Matching models')}</span>
-                    <strong>{filtered.length}</strong>
-                  </div>
-                  <div className="model-list">
-                    {filtered.length ? (
-                      filtered.map((m) => {
-                        const checked =
-                          accountReady && selectedKeys.has(targetKey({ model: m.id, account }));
-                        return (
-                          <label
-                            className={`row model model-row ${checked ? 'selected' : ''}`}
-                            key={m.id}
-                          >
-                            <input
-                              type="checkbox"
-                              aria-label={`${m.name} · ${m.id} · ${targetAccountLabel(t, account, matchedAccount?.name)}`}
-                              checked={checked}
-                              disabled={
-                                !accountReady || (!checked && selected.length >= MAX_TARGETS)
-                              }
-                              onChange={(e) => toggleTarget(m.id, e.target.checked)}
-                            />
-                            <span className="who model-name">
-                              <strong className="name">{m.name}</strong>
-                              <small className="sub">{m.id}</small>
-                            </span>
-                            <span className="model-endpoint">
-                              {m.nativeEndpoints?.[0]?.replace('/v1/', '') || 'chat'}
-                            </span>
-                          </label>
-                        );
-                      })
-                    ) : (
-                      <div className="empty-state">
-                        <List size={26} />
-                        <p>
-                          {boot
-                            ? t.noModels
-                            : localize(
-                                t,
-                                '正在加载模型与参考库…',
-                                '正在載入模型與參考庫…',
-                                'Loading models and reference data…',
-                              )}
-                        </p>
-                      </div>
+
+                    {job && job.preset?.id !== ACCOUNT_MONITOR_ID && (
+                      <button
+                        type="button"
+                        className="text ghost-button batch-results-link"
+                        onClick={() =>
+                          document
+                            .getElementById('current-results')
+                            ?.scrollIntoView({ block: 'start' })
+                        }
+                      >
+                        {terminal(job.state)
+                          ? localize(t, '查看本次结果', '查看本次結果', 'View results')
+                          : localize(t, '查看检测进度', '查看檢測進度', 'View progress')}
+                        <CaretDown size={14} aria-hidden="true" />
+                      </button>
                     )}
                   </div>
                 </section>
-                <div className="batch-column">
-                  <section className="list panel batch-panel" aria-labelledby="batch-heading">
-                    <div className="panel-title">
-                      <ListChecks size={19} aria-hidden="true" />
-                      <h2 id="batch-heading">
-                        {localize(t, '本批待测', '本批待測', 'Detection targets')}
-                      </h2>
-                      <span className="selection-count" aria-live="polite">
-                        {selected.length} / {MAX_TARGETS}
-                      </span>
-                      <button
-                        className="text ghost-button"
-                        onClick={() => setSelected([])}
-                        disabled={!selected.length}
-                      >
-                        {t.clear}
-                      </button>
-                    </div>
-                    {selected.length ? (
-                      <div className="selected-targets">
-                        <ul>
-                          {selected.map((target) => {
-                            const key = targetKey(target);
-                            const account = targetAccountLabel(
-                              t,
-                              target.account,
-                              target.accountName,
-                            );
-                            return (
-                              <li key={key}>
-                                <span className="model-name">
-                                  <strong title={target.model}>
-                                    {modelNames.get(target.model) ?? target.model}
-                                  </strong>
-                                  <small title={account}>{account}</small>
-                                </span>
-                                <button
-                                  className="text ghost-button"
-                                  type="button"
-                                  aria-label={`${localize(t, '移除', '移除', 'Remove')} ${target.model} · ${account}`}
-                                  onClick={() =>
-                                    setSelected((current) =>
-                                      current.filter((item) => targetKey(item) !== key),
-                                    )
-                                  }
-                                >
-                                  <X size={15} aria-hidden="true" />
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                    ) : (
-                      <div className="queue-empty">
-                        <ListChecks size={23} aria-hidden="true" />
-                        <p>
-                          {localize(
-                            t,
-                            '勾选要检测的模型。',
-                            '勾選要檢測的模型。',
-                            'Select a model to add it to the batch.',
-                          )}
-                        </p>
-                      </div>
+                <details className="list panel config-panel">
+                  <summary className="panel-title settings-summary">
+                    <SlidersHorizontal size={18} aria-hidden="true" />
+                    <span>{t.settings}</span>
+                    {(!configValid || headerConfig.error) && (
+                      <WarningCircle
+                        size={16}
+                        className="settings-error"
+                        aria-label={localize(t, '设置有误', '設定有誤', 'Invalid settings')}
+                      />
                     )}
-                    <div className="run-footer">
-                      <div className="request-estimate">
-                        <span>{t.estimated}</span>
-                        <strong>{estimate}</strong>
-                      </div>
-                      <div className="batch-actions">
-                        <button
-                          className="primary-button"
-                          disabled={
-                            !selected.length ||
-                            !configValid ||
-                            !!headerConfig.error ||
-                            monitorRunning ||
-                            starting ||
-                            history.some((j) => !terminal(j.state))
-                          }
-                          onClick={start}
-                        >
-                          <Play size={17} weight="fill" />
-                          {t.start}
-                        </button>
-                        <button
-                          className="secondary-button"
-                          disabled={!selected.length || !configValid}
-                          onClick={() => {
-                            setPresetDraft({
-                              name: '',
-                              intervalMinutes: 60,
-                              ...editingTargets,
-                              config: runConfig,
-                            });
-                            setPresetsOpen(true);
-                            scrollPanel('custom-presets');
+                    <CaretDown size={15} className="settings-caret" aria-hidden="true" />
+                  </summary>
+                  <div className="two-col">
+                    <label>
+                      {t.protocol}
+                      <AppMenu
+                        label={t.protocol}
+                        value={config.api}
+                        options={[
+                          { value: 'auto', label: 'Auto' },
+                          { value: 'chat_completions', label: 'chat_completions' },
+                          { value: 'responses', label: 'responses' },
+                          { value: 'messages', label: 'messages' },
+                        ]}
+                        onChange={(value) => setField('api', value)}
+                      />
+                    </label>
+                    <label>
+                      {t.effort}
+                      <AppMenu
+                        label={t.effort}
+                        value={effort}
+                        options={[
+                          { value: '', label: 'Default' },
+                          ...effortChoices.map((value) => ({ value, label: value })),
+                        ]}
+                        onChange={(value) => setField('effort', value)}
+                      />
+                    </label>
+                  </div>
+                  <div className="switch-row">
+                    <div>
+                      <strong>{localize(t, '完整样本', '完整樣本', 'Complete samples')}</strong>
+                      <small>
+                        {localize(
+                          t,
+                          '仅接受完整的 3 条采样',
+                          '僅接受完整的 3 條取樣',
+                          'Require all three samples',
+                        )}
+                      </small>
+                    </div>
+                    <button
+                      className={`lib-switch switch ${config.strict ? 'on' : ''}`}
+                      role="switch"
+                      aria-label={t.strict}
+                      aria-checked={config.strict}
+                      onClick={() => setField('strict', !config.strict)}
+                    >
+                      <i />
+                    </button>
+                  </div>
+                  <button
+                    className="advanced-toggle"
+                    aria-expanded={showAdvanced}
+                    aria-controls="run-advanced"
+                    onClick={() => setShowAdvanced(!showAdvanced)}
+                  >
+                    {showAdvanced ? '−' : '+'}{' '}
+                    {localize(t, '高级设置', '進階設定', 'Advanced settings')}
+                  </button>
+                  {showAdvanced && (
+                    <div className="advanced" id="run-advanced">
+                      <label>
+                        {localize(t, '客户端标识预设', '用戶端識別預設', 'Client identity preset')}
+                        <AppMenu
+                          label={localize(t, '请求头预设', '請求標頭預設', 'Request header preset')}
+                          value={headerPresetId}
+                          disabled={starting}
+                          options={[
+                            { value: '', label: localize(t, '自定义', '自訂', 'Custom') },
+                            ...headerPresets.map((preset) => ({
+                              value: preset.id,
+                              label: preset.name,
+                            })),
+                          ]}
+                          onChange={(id) => {
+                            setHeaderPresetId(id);
+                            const preset = headerPresets.find((candidate) => candidate.id === id);
+                            if (preset) setHeaderText(presetHeaderText(preset));
                           }}
-                        >
-                          <ClockCounterClockwise size={15} />
-                          {editingTargets?.id
-                            ? localize(t, '更新定时预设', '更新定時預設', 'Update scheduled preset')
-                            : localize(
-                                t,
-                                '保存为定时预设',
-                                '儲存為定時預設',
-                                'Save as scheduled preset',
-                              )}
-                        </button>
-                      </div>
-                      {headerText.trim() && (
-                        <small>
-                          {localize(
-                            t,
-                            '临时请求头仅用于手动检测。',
-                            '臨時請求標頭僅用於手動檢測。',
-                            'Temporary headers apply to manual tests only.',
-                          )}
-                        </small>
-                      )}
-
-                      {job && job.preset?.id !== ACCOUNT_MONITOR_ID && (
-                        <button
-                          type="button"
-                          className="text ghost-button batch-results-link"
-                          onClick={() =>
-                            document
-                              .getElementById('current-results')
-                              ?.scrollIntoView({ block: 'start' })
-                          }
-                        >
-                          {terminal(job.state)
-                            ? localize(t, '查看本次结果', '查看本次結果', 'View results')
-                            : localize(t, '查看检测进度', '查看檢測進度', 'View progress')}
-                          <CaretDown size={14} aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  </section>
-                  <details className="list panel config-panel">
-                    <summary className="panel-title settings-summary">
-                      <SlidersHorizontal size={18} aria-hidden="true" />
-                      <span>{t.settings}</span>
-                      {(!configValid || headerConfig.error) && (
-                        <WarningCircle
-                          size={16}
-                          className="settings-error"
-                          aria-label={localize(t, '设置有误', '設定有誤', 'Invalid settings')}
-                        />
-                      )}
-                      <CaretDown size={15} className="settings-caret" aria-hidden="true" />
-                    </summary>
-                    <div className="two-col">
-                      <label>
-                        {t.protocol}
-                        <AppMenu
-                          label={t.protocol}
-                          value={config.api}
-                          options={[
-                            { value: 'auto', label: 'Auto' },
-                            { value: 'chat_completions', label: 'chat_completions' },
-                            { value: 'responses', label: 'responses' },
-                            { value: 'messages', label: 'messages' },
-                          ]}
-                          onChange={(value) => setField('api', value)}
                         />
                       </label>
-                      <label>
-                        {t.effort}
-                        <AppMenu
-                          label={t.effort}
-                          value={effort}
-                          options={[
-                            { value: '', label: 'Default' },
-                            ...effortChoices.map((value) => ({ value, label: value })),
-                          ]}
-                          onChange={(value) => setField('effort', value)}
-                        />
-                      </label>
-                    </div>
-                    <div className="switch-row">
-                      <div>
-                        <strong>{localize(t, '完整样本', '完整樣本', 'Complete samples')}</strong>
-                        <small>
-                          {localize(
-                            t,
-                            '仅接受完整的 3 条采样',
-                            '僅接受完整的 3 條取樣',
-                            'Require all three samples',
-                          )}
-                        </small>
-                      </div>
-                      <button
-                        className={`lib-switch switch ${config.strict ? 'on' : ''}`}
-                        role="switch"
-                        aria-label={t.strict}
-                        aria-checked={config.strict}
-                        onClick={() => setField('strict', !config.strict)}
-                      >
-                        <i />
-                      </button>
-                    </div>
-                    <button
-                      className="advanced-toggle"
-                      aria-expanded={showAdvanced}
-                      aria-controls="run-advanced"
-                      onClick={() => setShowAdvanced(!showAdvanced)}
-                    >
-                      {showAdvanced ? '−' : '+'}{' '}
-                      {localize(t, '高级设置', '進階設定', 'Advanced settings')}
-                    </button>
-                    {showAdvanced && (
-                      <div className="advanced" id="run-advanced">
-                        <label>
-                          {localize(
-                            t,
-                            '客户端标识预设',
-                            '用戶端識別預設',
-                            'Client identity preset',
-                          )}
-                          <AppMenu
-                            label={localize(
-                              t,
-                              '请求头预设',
-                              '請求標頭預設',
-                              'Request header preset',
-                            )}
-                            value={headerPresetId}
-                            disabled={starting}
-                            options={[
-                              { value: '', label: localize(t, '自定义', '自訂', 'Custom') },
-                              ...headerPresets.map((preset) => ({
-                                value: preset.id,
-                                label: preset.name,
-                              })),
-                            ]}
-                            onChange={(id) => {
-                              setHeaderPresetId(id);
-                              const preset = headerPresets.find((candidate) => candidate.id === id);
-                              if (preset) setHeaderText(presetHeaderText(preset));
-                            }}
-                          />
-                        </label>
-                        <p className="muted-line">
-                          {headerPreset && `${headerPreset.name} ${headerPreset.version} · `}
-                          {localize(
-                            t,
-                            '选择预设会替换下方内容，填入后仍可编辑。预设只设置客户端标识，不改变 API 协议。',
-                            '選擇預設會取代下方內容，填入後仍可編輯。預設只設定用戶端識別，不變更 API 協定。',
-                            'Selecting a preset replaces the text below; you can then edit it. Presets set client identity, not the API protocol.',
-                          )}
-                        </p>
-                        {headerPreset?.scope === 'openai' && (
-                          <p className="muted-line">
-                            {localize(
-                              t,
-                              '此预设来自 OpenCode 的 OpenAI 连接；User-Agent 使用产品与版本前缀。',
-                              '此預設來自 OpenCode 的 OpenAI 連線；User-Agent 使用產品與版本前綴。',
-                              'This preset is from OpenCode’s OpenAI integration; its User-Agent uses the product/version prefix.',
-                            )}
-                          </p>
+                      <p className="muted-line">
+                        {headerPreset && `${headerPreset.name} ${headerPreset.version} · `}
+                        {localize(
+                          t,
+                          '选择预设会替换下方内容，填入后仍可编辑。预设只设置客户端标识，不改变 API 协议。',
+                          '選擇預設會取代下方內容，填入後仍可編輯。預設只設定用戶端識別，不變更 API 協定。',
+                          'Selecting a preset replaces the text below; you can then edit it. Presets set client identity, not the API protocol.',
                         )}
-                        {headerPreset?.scope === 'openrouter' && (
-                          <p className="muted-line">
-                            {localize(
-                              t,
-                              '此预设来自该客户端的 OpenRouter 连接。',
-                              '此預設來自該用戶端的 OpenRouter 連線。',
-                              'This preset comes from the client’s OpenRouter integration.',
-                            )}
-                          </p>
-                        )}
-                        {headerPreset?.scope === 'cline' && (
-                          <p className="muted-line">
-                            {localize(
-                              t,
-                              '此预设来自 Cline 自营 API 连接，不是其直连 OpenRouter 的默认请求头。',
-                              '此預設來自 Cline 自營 API 連線，不是其直連 OpenRouter 的預設標頭。',
-                              'This preset is from Cline’s first-party API, not its direct OpenRouter connection.',
-                            )}
-                          </p>
-                        )}
-                        <label htmlFor="request-headers">
-                          {localize(t, '自定义请求头', '自訂請求標頭', 'Custom request headers')}
-                          <textarea
-                            id="request-headers"
-                            rows={3}
-                            disabled={starting}
-                            spellCheck={false}
-                            autoComplete="off"
-                            placeholder={'User-Agent: my-client/1.0\nX-Client-Name: fingerprint'}
-                            value={headerText}
-                            aria-invalid={!!headerConfig.error}
-                            aria-describedby="request-headers-help request-headers-error"
-                            onChange={(event) => {
-                              setHeaderText(event.target.value);
-                              setHeaderPresetId('');
-                            }}
-                          />
-                        </label>
-                        <p className="muted-line" id="request-headers-help">
-                          {localize(
-                            t,
-                            '每行一个 Name: value，仅用于本批采样。请求头的值不写入历史或导出；认证与路由沿用 Magpie 配置。',
-                            '每行一個 Name: value，僅用於本批取樣。標頭值不寫入歷史或匯出；驗證與路由沿用 Magpie 設定。',
-                            'One Name: value per line, for this batch only. Values are not saved in history or exports; Magpie manages authentication and routing.',
-                          )}
-                        </p>
+                      </p>
+                      {headerPreset?.scope === 'openai' && (
                         <p className="muted-line">
                           {localize(
                             t,
-                            '普通 API 供应商通常会转发 User-Agent；其他头名需加入该供应商的 passHeaders 列表。订阅账号可能使用固定请求头。',
-                            '一般 API 供應商通常會轉送 User-Agent；其他標頭名稱需加入該供應商的 passHeaders 清單。訂閱帳號可能使用固定標頭。',
-                            'API providers normally forward User-Agent. Add other header names to the provider’s passHeaders list. Subscription accounts may use fixed headers.',
-                          )}
-                          {!headerConfig.error && Object.keys(headerConfig.headers).length > 0 && (
-                            <code className="header-forwarding-names">
-                              passHeaders: {Object.keys(headerConfig.headers).join(', ')}
-                            </code>
+                            '此预设来自 OpenCode 的 OpenAI 连接；User-Agent 使用产品与版本前缀。',
+                            '此預設來自 OpenCode 的 OpenAI 連線；User-Agent 使用產品與版本前綴。',
+                            'This preset is from OpenCode’s OpenAI integration; its User-Agent uses the product/version prefix.',
                           )}
                         </p>
-                        {headerConfig.error && (
-                          <p className="muted-line" id="request-headers-error" role="alert">
-                            {headerConfig.error}
-                          </p>
+                      )}
+                      {headerPreset?.scope === 'openrouter' && (
+                        <p className="muted-line">
+                          {localize(
+                            t,
+                            '此预设来自该客户端的 OpenRouter 连接。',
+                            '此預設來自該用戶端的 OpenRouter 連線。',
+                            'This preset comes from the client’s OpenRouter integration.',
+                          )}
+                        </p>
+                      )}
+                      {headerPreset?.scope === 'cline' && (
+                        <p className="muted-line">
+                          {localize(
+                            t,
+                            '此预设来自 Cline 自营 API 连接，不是其直连 OpenRouter 的默认请求头。',
+                            '此預設來自 Cline 自營 API 連線，不是其直連 OpenRouter 的預設標頭。',
+                            'This preset is from Cline’s first-party API, not its direct OpenRouter connection.',
+                          )}
+                        </p>
+                      )}
+                      <label htmlFor="request-headers">
+                        {localize(t, '自定义请求头', '自訂請求標頭', 'Custom request headers')}
+                        <textarea
+                          id="request-headers"
+                          rows={3}
+                          disabled={starting}
+                          spellCheck={false}
+                          autoComplete="off"
+                          placeholder={'User-Agent: my-client/1.0\nX-Client-Name: fingerprint'}
+                          value={headerText}
+                          aria-invalid={!!headerConfig.error}
+                          aria-describedby="request-headers-help request-headers-error"
+                          onChange={(event) => {
+                            setHeaderText(event.target.value);
+                            setHeaderPresetId('');
+                          }}
+                        />
+                      </label>
+                      <p className="muted-line" id="request-headers-help">
+                        {localize(
+                          t,
+                          '每行一个 Name: value，仅用于本批采样。请求头的值不写入历史或导出；认证与路由沿用 Magpie 配置。',
+                          '每行一個 Name: value，僅用於本批取樣。標頭值不寫入歷史或匯出；驗證與路由沿用 Magpie 設定。',
+                          'One Name: value per line, for this batch only. Values are not saved in history or exports; Magpie manages authentication and routing.',
                         )}
+                      </p>
+                      <p className="muted-line">
+                        {localize(
+                          t,
+                          '普通 API 供应商通常会转发 User-Agent；其他头名需加入该供应商的 passHeaders 列表。订阅账号可能使用固定请求头。',
+                          '一般 API 供應商通常會轉送 User-Agent；其他標頭名稱需加入該供應商的 passHeaders 清單。訂閱帳號可能使用固定標頭。',
+                          'API providers normally forward User-Agent. Add other header names to the provider’s passHeaders list. Subscription accounts may use fixed headers.',
+                        )}
+                        {!headerConfig.error && Object.keys(headerConfig.headers).length > 0 && (
+                          <code className="header-forwarding-names">
+                            passHeaders: {Object.keys(headerConfig.headers).join(', ')}
+                          </code>
+                        )}
+                      </p>
+                      {headerConfig.error && (
+                        <p className="muted-line" id="request-headers-error" role="alert">
+                          {headerConfig.error}
+                        </p>
+                      )}
+                      <label>
+                        {t.tier}
+                        <AppMenu
+                          label={t.tier}
+                          value={config.serviceTier}
+                          options={[
+                            { value: 'default', label: 'Default' },
+                            { value: 'flex', label: 'Flex' },
+                            { value: 'fast', label: 'Fast' },
+                            { value: 'ultrafast', label: 'Ultra-fast' },
+                          ]}
+                          onChange={(value) => setField('serviceTier', value)}
+                        />
+                      </label>
+                      <div className="three-col">
                         <label>
-                          {t.tier}
-                          <AppMenu
-                            label={t.tier}
-                            value={config.serviceTier}
-                            options={[
-                              { value: 'default', label: 'Default' },
-                              { value: 'flex', label: 'Flex' },
-                              { value: 'fast', label: 'Fast' },
-                              { value: 'ultrafast', label: 'Ultra-fast' },
-                            ]}
-                            onChange={(value) => setField('serviceTier', value)}
+                          {t.targetParallel}
+                          <input
+                            type="number"
+                            min="1"
+                            max="3"
+                            aria-invalid={!integerInRange(config.targetParallel, 1, 3)}
+                            value={config.targetParallel}
+                            onChange={(e) => setField('targetParallel', e.target.value)}
                           />
                         </label>
-                        <div className="three-col">
-                          <label>
-                            {t.targetParallel}
-                            <input
-                              type="number"
-                              min="1"
-                              max="3"
-                              aria-invalid={!integerInRange(config.targetParallel, 1, 3)}
-                              value={config.targetParallel}
-                              onChange={(e) => setField('targetParallel', e.target.value)}
-                            />
-                          </label>
-                          <label>
-                            {t.sampleParallel}
-                            <input
-                              type="number"
-                              min="1"
-                              max="3"
-                              aria-invalid={!integerInRange(config.sampleParallel, 1, 3)}
-                              value={config.sampleParallel}
-                              onChange={(e) => setField('sampleParallel', e.target.value)}
-                            />
-                          </label>
-                          <label>
-                            {t.deadline}
-                            <input
-                              type="number"
-                              min="10"
-                              max="900"
-                              aria-invalid={!integerInRange(config.deadlineSeconds, 10, 900)}
-                              value={config.deadlineSeconds}
-                              onChange={(e) => setField('deadlineSeconds', e.target.value)}
-                            />
-                          </label>
-                        </div>
-                        {!configValid && (
-                          <p className="muted-line" role="alert">
-                            {localize(
-                              t,
-                              '并行数须为 1–3 的整数，超时须为 10–900 的整数秒。',
-                              '並行數須為 1–3 的整數，逾時須為 10–900 的整數秒。',
-                              'Parallelism must be an integer from 1–3; deadline must be 10–900 whole seconds.',
-                            )}
-                          </p>
-                        )}
+                        <label>
+                          {t.sampleParallel}
+                          <input
+                            type="number"
+                            min="1"
+                            max="3"
+                            aria-invalid={!integerInRange(config.sampleParallel, 1, 3)}
+                            value={config.sampleParallel}
+                            onChange={(e) => setField('sampleParallel', e.target.value)}
+                          />
+                        </label>
+                        <label>
+                          {t.deadline}
+                          <input
+                            type="number"
+                            min="10"
+                            max="900"
+                            aria-invalid={!integerInRange(config.deadlineSeconds, 10, 900)}
+                            value={config.deadlineSeconds}
+                            onChange={(e) => setField('deadlineSeconds', e.target.value)}
+                          />
+                        </label>
                       </div>
+                      {!configValid && (
+                        <p className="muted-line" role="alert">
+                          {localize(
+                            t,
+                            '并行数须为 1–3 的整数，超时须为 10–900 的整数秒。',
+                            '並行數須為 1–3 的整數，逾時須為 10–900 的整數秒。',
+                            'Parallelism must be an integer from 1–3; deadline must be 10–900 whole seconds.',
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </details>
+              </div>
+            </div>
+            {job && job.preset?.id !== ACCOUNT_MONITOR_ID && (
+              <div id="current-results">
+                <JobView
+                  job={job}
+                  t={t}
+                  expanded={expanded}
+                  setExpanded={setExpanded}
+                  onCancel={() => cancel(job.id)}
+                  onDownload={() => download(job.id)}
+                  onVerdict={(id, status) => changeVerdict(job.id, id, status)}
+                />
+              </div>
+            )}
+            <div className="reference-footer">
+              <Database size={16} aria-hidden="true" />
+              <div className="bank-tools">
+                {boot?.bank ? (
+                  <span title={boot.bank.builtAt}>
+                    {localize(t, '参考库', '參考庫', 'Reference bank')} ·{' '}
+                    {boot.bank.modelCount ?? '—'} {localize(t, '个模型', '個模型', 'models')}
+                  </span>
+                ) : (
+                  <span>
+                    {boot?.bankStatus.state === 'cached'
+                      ? localize(t, '参考库已缓存', '參考庫已快取', 'Reference data cached')
+                      : localize(t, '参考库未加载', '參考庫尚未載入', 'Reference data not loaded')}
+                  </span>
+                )}
+                {boot && !boot.demo && (
+                  <button
+                    className="ghost-button bank-download"
+                    type="button"
+                    onClick={() => void checkBank(true)}
+                    disabled={checkingBank || starting}
+                  >
+                    {checkingBank ? (
+                      <CircleNotch size={14} className="spin" />
+                    ) : (
+                      <ArrowClockwise size={14} />
                     )}
-                  </details>
-                </div>
+                    {boot.localBank
+                      ? checkingBank
+                        ? localize(t, '正在读取…', '正在讀取…', 'Loading…')
+                        : localize(t, '重新读取参考库', '重新讀取參考庫', 'Reload reference data')
+                      : checkingBank
+                        ? localize(t, '正在检查…', '正在檢查…', 'Checking…')
+                        : localize(t, '检查更新', '檢查更新', 'Check for updates')}
+                  </button>
+                )}
+                {!checkingBank && boot?.bankUpdate?.state === 'updated' && (
+                  <span role="status">
+                    {localize(t, '参考库已更新', '參考庫已更新', 'Reference data updated')}
+                  </span>
+                )}
+                {!checkingBank && boot?.bankUpdate?.state === 'current' && (
+                  <span role="status">
+                    {localize(t, '参考库已是最新', '參考庫已是最新', 'Reference data is current')}
+                  </span>
+                )}
+                {!checkingBank && boot?.bankUpdate?.state === 'failed' && (
+                  <span className="bank-error" role="status" title={boot.bankUpdate.error}>
+                    {localize(
+                      t,
+                      boot.bank
+                        ? '检查失败，继续使用当前参考库。'
+                        : '参考库检查或下载失败，请重试。',
+                      boot.bank
+                        ? '檢查失敗，繼續使用目前參考庫。'
+                        : '參考庫檢查或下載失敗，請重試。',
+                      boot.bank
+                        ? 'Update check failed. The current reference data remains active.'
+                        : 'Reference data check or download failed. Please retry.',
+                    )}
+                  </span>
+                )}
+                {boot?.bankError && (
+                  <span className="bank-error" role="alert">
+                    {boot.bankError}
+                  </span>
+                )}
               </div>
-              {job && job.preset?.id !== ACCOUNT_MONITOR_ID && (
-                <div id="current-results">
-                  <JobView
-                    job={job}
-                    t={t}
-                    expanded={expanded}
-                    setExpanded={setExpanded}
-                    onCancel={() => cancel(job.id)}
-                    onDownload={() => download(job.id)}
-                    onVerdict={(id, status) => changeVerdict(job.id, id, status)}
-                  />
-                </div>
-              )}
-              <div className="reference-footer">
-                <Database size={16} aria-hidden="true" />
-                <div className="bank-tools">
-                  {boot?.bank ? (
-                    <span title={boot.bank.builtAt}>
-                      {localize(t, '参考库', '參考庫', 'Reference bank')} ·{' '}
-                      {boot.bank.modelCount ?? '—'} {localize(t, '个模型', '個模型', 'models')}
-                    </span>
-                  ) : (
-                    <span>
-                      {boot?.bankStatus.state === 'cached'
-                        ? localize(t, '参考库已缓存', '參考庫已快取', 'Reference data cached')
-                        : localize(
-                            t,
-                            '参考库未加载',
-                            '參考庫尚未載入',
-                            'Reference data not loaded',
-                          )}
-                    </span>
-                  )}
-                  {boot && !boot.demo && (
-                    <button
-                      className="ghost-button bank-download"
-                      type="button"
-                      onClick={() => void checkBank(true)}
-                      disabled={checkingBank || starting}
-                    >
-                      {checkingBank ? (
-                        <CircleNotch size={14} className="spin" />
-                      ) : (
-                        <ArrowClockwise size={14} />
-                      )}
-                      {boot.localBank
-                        ? checkingBank
-                          ? localize(t, '正在读取…', '正在讀取…', 'Loading…')
-                          : localize(t, '重新读取参考库', '重新讀取參考庫', 'Reload reference data')
-                        : checkingBank
-                          ? localize(t, '正在检查…', '正在檢查…', 'Checking…')
-                          : localize(t, '检查更新', '檢查更新', 'Check for updates')}
-                    </button>
-                  )}
-                  {!checkingBank && boot?.bankUpdate?.state === 'updated' && (
-                    <span role="status">
-                      {localize(t, '参考库已更新', '參考庫已更新', 'Reference data updated')}
-                    </span>
-                  )}
-                  {!checkingBank && boot?.bankUpdate?.state === 'current' && (
-                    <span role="status">
-                      {localize(t, '参考库已是最新', '參考庫已是最新', 'Reference data is current')}
-                    </span>
-                  )}
-                  {!checkingBank && boot?.bankUpdate?.state === 'failed' && (
-                    <span className="bank-error" role="status" title={boot.bankUpdate.error}>
-                      {localize(
-                        t,
-                        boot.bank
-                          ? '检查失败，继续使用当前参考库。'
-                          : '参考库检查或下载失败，请重试。',
-                        boot.bank
-                          ? '檢查失敗，繼續使用目前參考庫。'
-                          : '參考庫檢查或下載失敗，請重試。',
-                        boot.bank
-                          ? 'Update check failed. The current reference data remains active.'
-                          : 'Reference data check or download failed. Please retry.',
-                      )}
-                    </span>
-                  )}
-                  {boot?.bankError && (
-                    <span className="bank-error" role="alert">
-                      {boot.bankError}
-                    </span>
-                  )}
-                </div>
-              </div>
-              {boot && !boot.demo && !boot.localBank && (
-                <p className="source-note">
-                  {localize(
-                    t,
-                    '默认参考源：lm.ikale.io，备用 cdn.jsdmirror.com。打开插件后会自动检查更新，发现新版本会后台更新；来源站点会看到 IP，不接收凭证、提示词或模型回答。',
-                    '預設參考來源：lm.ikale.io，備用 cdn.jsdmirror.com。打開插件後會自動檢查更新，發現新版本會在背景更新；來源網站會看到 IP，不接收憑證、提示詞或模型回答。',
-                    'Default reference sources: lm.ikale.io, with cdn.jsdmirror.com as fallback. The plugin checks for updates when opened and updates the cache when a new snapshot is available; these hosts see your IP, but receive no credentials, prompts or replies.',
-                  )}
-                </p>
-              )}
-            </details>
-            <details
-              className="monitor-extra"
-              id="custom-presets"
-              open={presetsOpen}
-              onToggle={(e) => setPresetsOpen(e.currentTarget.open)}
-            >
-              <summary>
-                {localize(t, '自定义定时预设', '自訂定時預設', 'Custom schedules')} ·{' '}
-                {customPresets.length}
-              </summary>
-              <PresetList
-                t={t}
-                items={customPresets}
-                draft={presetDraft}
-                busy={presetBusy}
-                setDraft={setPresetDraft}
-                onEditTargets={editPresetTargets}
-                onVisitDetect={openManual}
-                onSave={async (draft) => {
-                  if (await changePreset(draft.id, draft)) {
-                    setPresetDraft(null);
-                    setEditingTargets(null);
-                  }
-                }}
-                onToggle={(preset) =>
-                  void changePreset(preset.id, { enabled: preset.nextRunAt === null })
-                }
-                onDelete={(id) => void changePreset(id, null)}
-              />
-            </details>
+            </div>
+            {boot && !boot.demo && !boot.localBank && (
+              <p className="source-note">
+                {localize(
+                  t,
+                  '默认参考源：lm.ikale.io，备用 cdn.jsdmirror.com。打开插件后会自动检查更新，发现新版本会后台更新；来源站点会看到 IP，不接收凭证、提示词或模型回答。',
+                  '預設參考來源：lm.ikale.io，備用 cdn.jsdmirror.com。打開插件後會自動檢查更新，發現新版本會在背景更新；來源網站會看到 IP，不接收憑證、提示詞或模型回答。',
+                  'Default reference sources: lm.ikale.io, with cdn.jsdmirror.com as fallback. The plugin checks for updates when opened and updates the cache when a new snapshot is available; these hosts see your IP, but receive no credentials, prompts or replies.',
+                )}
+              </p>
+            )}
           </div>
         )}
       </main>
@@ -1783,7 +1624,9 @@ function JobView({
       <div className="run-context">
         {job.preset && (
           <span>
-            {localize(t, '定时预设', '定時預設', 'Scheduled preset')} · {job.preset.name}
+            {job.preset.id === ACCOUNT_MONITOR_ID
+              ? localize(t, '自动监测', '自動監測', 'Automatic monitoring')
+              : job.preset.name}
           </span>
         )}
         <span title={job.bank.builtAt}>
@@ -2049,184 +1892,6 @@ function ResultRow({
     </div>
   );
 }
-function PresetList({
-  t,
-  items,
-  draft,
-  busy,
-  setDraft,
-  onEditTargets,
-  onVisitDetect,
-  onSave,
-  onToggle,
-  onDelete,
-}: {
-  t: Text;
-  items: Preset[];
-  draft: PresetDraft | null;
-  busy: boolean;
-  setDraft: (draft: PresetDraft | null) => void;
-  onEditTargets: (draft: PresetDraft) => void;
-  onVisitDetect: () => void;
-  onSave: (draft: PresetDraft) => void;
-  onToggle: (preset: Preset) => void;
-  onDelete: (id: string) => void;
-}) {
-  return (
-    <div className="preset-page">
-      <header className="view-heading">
-        <h2>{localize(t, '定时预设', '定時預設', 'Scheduled presets')}</h2>
-        <p className="muted-line">
-          {localize(
-            t,
-            '开启后，首轮会在设定间隔后执行。Magpie 运行时可关闭此页面，每个目标每轮发送 3 条采样。',
-            '開啟後，首輪會在設定間隔後執行。Magpie 執行時可關閉此頁面，每個目標每輪傳送 3 條取樣。',
-            'After enabling, the first run starts at the next interval. The page can close while Magpie is running. Each target uses three requests per run.',
-          )}
-        </p>
-      </header>
-      {draft && (
-        <form
-          className="list preset-card preset-editor"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!busy) onSave(draft);
-          }}
-        >
-          <h2>
-            {draft.id
-              ? localize(t, '编辑预设', '編輯預設', 'Edit preset')
-              : localize(t, '新建定时预设', '新增定時預設', 'New scheduled preset')}
-          </h2>
-          <div className="preset-fields">
-            <label>
-              {localize(t, '预设名称', '預設名稱', 'Preset name')}
-              <input
-                required
-                maxLength={80}
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              />
-            </label>
-            <label>
-              {localize(t, '间隔（分钟）', '間隔（分鐘）', 'Interval (minutes)')}
-              <input
-                type="number"
-                min={1}
-                max={MAX_INTERVAL_MINUTES}
-                step={1}
-                required
-                value={draft.intervalMinutes || ''}
-                onChange={(e) => setDraft({ ...draft, intervalMinutes: Number(e.target.value) })}
-              />
-            </label>
-          </div>
-          <ul className="preset-targets">
-            {draft.config.targets.map((target) => (
-              <li key={targetKey(target)}>
-                {target.model} · {targetAccountLabel(t, target.account, target.accountName)}
-              </li>
-            ))}
-          </ul>
-          <div className="preset-actions">
-            <button
-              className="text ghost-button"
-              type="button"
-              disabled={busy}
-              onClick={() => onEditTargets(draft)}
-            >
-              {localize(t, '编辑检测目标和设置', '編輯檢測目標和設定', 'Edit targets and settings')}
-            </button>
-            <button
-              className="text ghost-button"
-              type="button"
-              disabled={busy}
-              onClick={() => setDraft(null)}
-            >
-              {t.cancel}
-            </button>
-            <button className="primary-button" disabled={busy || !draft.name.trim()} type="submit">
-              {localize(t, '保存预设', '儲存預設', 'Save preset')}
-            </button>
-          </div>
-        </form>
-      )}
-      {!items.length && !draft && (
-        <div className="list empty-history">
-          <ClockCounterClockwise size={28} />
-          <p>{localize(t, '还没有定时预设', '還沒有定時預設', 'No scheduled presets yet')}</p>
-          <button className="text ghost-button" onClick={onVisitDetect}>
-            {localize(t, '前往选择检测目标', '前往選擇檢測目標', 'Choose detection targets')}
-          </button>
-        </div>
-      )}
-      {items.length > 0 && (
-        <div className="preset-cards">
-          {items.map((preset) => {
-            const enabled = preset.nextRunAt !== null;
-            const count = preset.config.targets.length;
-            return (
-              <article className="list preset-card" key={preset.id}>
-                <div className="preset-card-header">
-                  <h2>{preset.name}</h2>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={enabled}
-                    aria-label={`${preset.name} · ${localize(t, '定时检测', '定時檢測', 'Scheduled tests')}`}
-                    className={`text ${enabled ? 'ghost-button' : 'primary-button'}`}
-                    disabled={busy}
-                    onClick={() => onToggle(preset)}
-                  >
-                    {enabled
-                      ? localize(t, '暂停', '暫停', 'Pause')
-                      : localize(t, '开启', '開啟', 'Enable')}
-                  </button>
-                </div>
-                <p className="muted-line">
-                  {localize(
-                    t,
-                    `每 ${preset.intervalMinutes} 分钟 · ${count} 个目标 · 每轮 ${count * 3} 条采样`,
-                    `每 ${preset.intervalMinutes} 分鐘 · ${count} 個目標 · 每輪 ${count * 3} 條取樣`,
-                    `Every ${preset.intervalMinutes} min · ${count} targets · ${count * 3} requests per run`,
-                  )}
-                </p>
-                {preset.nextRunAt !== null && (
-                  <p className="muted-line">
-                    {localize(t, '下次检测', '下次檢測', 'Next run')} ·{' '}
-                    {new Date(preset.nextRunAt).toLocaleString()}
-                  </p>
-                )}
-                {preset.error && (
-                  <p className="preset-error" role="status">
-                    {preset.error}
-                  </p>
-                )}
-                <div className="preset-actions">
-                  <button
-                    className="text ghost-button"
-                    disabled={busy}
-                    onClick={() => setDraft(preset)}
-                  >
-                    {localize(t, '编辑', '編輯', 'Edit')}
-                  </button>
-                  <button
-                    className="text ghost-button danger-icon"
-                    disabled={busy}
-                    onClick={() => onDelete(preset.id)}
-                  >
-                    {localize(t, '删除预设', '刪除預設', 'Delete preset')}
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function History({
   history,
   t,
@@ -2301,7 +1966,10 @@ function History({
                       {j.preset && (
                         <>
                           {' '}
-                          · {localize(t, '定时', '定時', 'Scheduled')} · {j.preset.name}
+                          · {localize(t, '定时', '定時', 'Scheduled')} ·{' '}
+                          {j.preset.id === ACCOUNT_MONITOR_ID
+                            ? localize(t, '账号监测', '帳號監測', 'Account monitoring')
+                            : j.preset.name}
                         </>
                       )}
                     </small>
