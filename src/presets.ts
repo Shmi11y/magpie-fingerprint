@@ -1,5 +1,5 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
-import { MAX_INTERVAL_MINUTES, type Preset, type PresetInput } from './types';
+import { ACCOUNT_MONITOR_ID, MAX_INTERVAL_MINUTES, type Preset, type PresetInput } from './types';
 
 export const nextPresetTime = (preset: PresetInput, now = Date.now()) =>
   now + preset.intervalMinutes * 60_000;
@@ -59,9 +59,9 @@ export class Presets {
         throw new Error('Invalid preset file.');
     }
     if (stored.some((preset) => preset.nextRunAt !== null && preset.nextRunAt <= now)) {
-      // Skip intervals that elapsed while Magpie was closed.
+      // Skip missed custom runs. A due monitor refreshes once on startup.
       stored = stored.map((preset) =>
-        preset.nextRunAt !== null && preset.nextRunAt <= now
+        preset.nextRunAt !== null && preset.nextRunAt <= now && preset.id !== ACCOUNT_MONITOR_ID
           ? { ...preset, nextRunAt: nextPresetTime(preset, now) }
           : preset,
       );

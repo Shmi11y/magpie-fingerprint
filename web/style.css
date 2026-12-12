@@ -828,6 +828,93 @@ summary {
   text-align: right;
   font-size: 12px;
 }
+.verdict-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--pill);
+  color: var(--fg-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.verdict-badge small {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+.verdict-badge.normal {
+  background: color-mix(in srgb, var(--green) 12%, var(--card));
+  color: var(--green);
+}
+.verdict-badge.degraded,
+.verdict-badge.failed {
+  background: var(--red-soft);
+  color: var(--red);
+}
+.account-verdicts {
+  display: grid;
+  gap: 12px;
+}
+.account-verdicts .view-heading p {
+  margin: 4px 0 0;
+}
+.verdict-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.verdict-record,
+.result-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  margin: 0;
+}
+.verdict-record + .verdict-record {
+  border-top: 1px solid var(--line-2);
+}
+.verdict-target {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.verdict-target > span {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.verdict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.verdict-evidence {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.verdict-evidence p {
+  margin: 3px 0 0;
+}
+.result-verdict {
+  margin-bottom: 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--card);
+}
+.verdict-rules summary {
+  cursor: pointer;
+  color: var(--fg-2);
+}
 .evidence-caveat {
   flex: none;
   max-width: 116px;
@@ -1372,4 +1459,154 @@ a.about-url:hover {
   color: var(--danger);
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+.monitor-workspace,
+.monitor-setup form,
+.monitor-models {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.monitor-settings {
+  padding: 16px;
+}
+.monitor-header,
+.monitor-actions,
+.monitor-submit,
+.monitor-submit label,
+.monitor-provider label,
+.monitor-model {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.monitor-header,
+.monitor-model,
+.monitor-submit {
+  justify-content: space-between;
+  gap: 12px;
+}
+.monitor-header h2 {
+  font-size: 15px;
+  margin: 0;
+}
+.monitor-header p,
+.monitor-submit span,
+.monitor-account-count {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+.monitor-setup,
+.monitor-extra {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.monitor-setup {
+  margin-top: 12px;
+}
+.monitor-workspace summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.monitor-workspace details[open] > summary {
+  margin-bottom: 10px;
+}
+.monitor-models {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  align-items: start;
+}
+.monitor-provider {
+  border-radius: 9px;
+  background: var(--card-2);
+  padding: 12px;
+  max-height: 225px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.monitor-provider label {
+  padding: 4px 0;
+  flex-wrap: nowrap;
+  cursor: pointer;
+}
+.monitor-provider input {
+  accent-color: var(--accent);
+  flex: none;
+}
+.monitor-submit input {
+  width: 90px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+  border-radius: 7px;
+  padding: 6px;
+}
+.monitor-submit button {
+  min-height: 32px;
+}
+.monitor-account {
+  display: grid;
+  grid-template-columns: minmax(125px, 22%) minmax(0, 1fr);
+  gap: 10px 16px;
+  padding: 14px;
+  align-items: start;
+}
+.monitor-account + .monitor-account,
+.monitor-model + .monitor-model {
+  border-top: 1px solid var(--line);
+}
+.monitor-account > .verdict-target {
+  grid-row: 1;
+}
+.monitor-model {
+  grid-column: 2;
+}
+.monitor-model + .monitor-model {
+  padding-top: 10px;
+}
+.monitor-model > .verdict-target {
+  flex: 1 1 220px;
+}
+.monitor-model .app-menu {
+  max-width: 100%;
+}
+.monitor-actions button.verdict-badge {
+  border: 0;
+  cursor: pointer;
+}
+.monitor-actions button.verdict-badge[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.monitor-details {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.monitor-account > .verdict-badge {
+  justify-self: start;
+}
+.account-verdicts .view-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+.monitor-extra {
+  scroll-margin-top: 20px;
+}
+@media (max-width: 740px) {
+  .monitor-account {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .monitor-model {
+    grid-column: 1;
+  }
+  .monitor-header,
+  .account-verdicts .view-heading {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
 }

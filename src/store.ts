@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rename, writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Job } from './types';
+import { addAccountVerdicts } from './verdict';
 export class Store {
   readonly jobs = new Map<string, Job>();
   private writing = Promise.resolve();
@@ -23,6 +24,7 @@ export class Store {
             }
           await this.save(job);
         }
+        addAccountVerdicts(job);
         this.jobs.set(job.id, job);
       } catch {
         /* Ignore damaged files; never replace them with invented results. */
@@ -32,18 +34,34 @@ export class Store {
   list() {
     return [...this.jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
-  private enqueue(operation: () => Promise<void>) {
+  private enqueue<T>(operation: () => Promise<T>) {
     const next = this.writing.then(operation);
-    this.writing = next.catch(() => {});
+    this.writing = next.then(
+      () => {},
+      () => {},
+    );
     return next;
   }
   save(job: Job) {
     const contents = JSON.stringify(job);
-    const path = join(this.dir, `${job.id}.json`);
+    return this.enqueue(() => this.write(job.id, contents));
+  }
+  private async write(id: string, contents: string) {
+    const path = join(this.dir, `${id}.json`);
+    const temp = `${path}.tmp`;
+    await writeFile(temp, contents, { mode: 0o600 });
+    await rename(temp, path);
+  }
+  update(id: string, edit: (job: Job) => Job) {
     return this.enqueue(async () => {
-      const temp = `${path}.tmp`;
-      await writeFile(temp, contents, { mode: 0o600 });
-      await rename(temp, path);
+      const current = this.jobs.get(id);
+      if (!current) return;
+      const next = edit(current);
+      if (current !== next) {
+        await this.write(id, JSON.stringify(next));
+        this.jobs.set(id, next);
+      }
+      return next;
     });
   }
   private async removeFile(id: string) {

@@ -2,6 +2,7 @@ import type { Analysis, Challenge, Sample, Api } from '../vendor/lmfpd-sdk/index
 export type { Analysis, Challenge, Sample, Api };
 export const MAX_TARGETS = 24;
 export const MAX_INTERVAL_MINUTES = 10_080;
+export const ACCOUNT_MONITOR_ID = 'account-monitor';
 export interface Model {
   id: string;
   name: string;
@@ -47,6 +48,7 @@ export interface Preset extends PresetInput {
   nextRunAt: number | null;
   lastAttemptAt?: number;
   error?: string;
+  monitorModels?: string[];
 }
 export interface Provenance {
   session: string;
@@ -58,6 +60,24 @@ export interface Provenance {
   mismatch?: boolean;
   streamNormalization?: 'chat-done-after-stop';
 }
+export type VerdictStatus = 'normal' | 'degraded' | 'pending' | 'failed';
+export type ManualVerdict = Exclude<VerdictStatus, 'failed'>;
+export type VerdictReason =
+  | 'match'
+  | 'different'
+  | 'uncertain'
+  | 'missing-reference'
+  | 'insufficient'
+  | 'route-mismatch'
+  | 'run-failed'
+  | 'cancelled';
+export interface AccountVerdict {
+  automatic: VerdictStatus;
+  reason: VerdictReason;
+  expected?: { model: string; probability: number };
+  best?: { model: string; probability: number };
+  override?: { status: ManualVerdict; updatedAt: string };
+}
 export interface TargetResult {
   id: string;
   target: Target;
@@ -67,6 +87,7 @@ export interface TargetResult {
   provenance: Provenance[];
   analysis: Analysis | null;
   error: string | null;
+  verdict?: AccountVerdict;
 }
 export interface Job {
   id: string;
@@ -91,6 +112,7 @@ export interface Bootstrap {
   jobs: Job[];
   presets: Preset[];
   historyRevision: number;
+  monitorRunning: boolean;
   bank: { builtAt: string; modelCount?: number } | null;
   bankStatus: { state: 'missing' | 'cached' | 'ready' };
   bankUpdate: BankUpdate;
@@ -98,7 +120,10 @@ export interface Bootstrap {
   gateway: { url: string; reachable: boolean; error?: string };
   bankError?: string;
 }
-export type Updates = Pick<Bootstrap, 'presets' | 'historyRevision'> & { jobs?: Job[] };
+export type Updates = Pick<Bootstrap, 'presets' | 'historyRevision' | 'monitorRunning'> & {
+  jobs?: Job[];
+  catalog?: Pick<Bootstrap, 'models' | 'accounts'>;
+};
 export type BankCheckResponse = Pick<Bootstrap, 'bank' | 'bankStatus' | 'bankUpdate'> & {
   checkAgainInMs: number | null;
 };

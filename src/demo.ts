@@ -35,11 +35,17 @@ export const demoAccounts: Account[] = [
   { provider: 'anthropic', id: 'demo-b', name: 'Demo B' },
   { provider: 'openai', id: 'demo-c', name: 'Demo C' },
 ];
-export function demoAnalysis(model: string): Analysis {
-  const id = model.split('/').slice(1).join('/');
-  const candidates = [id, 'claude-sonnet-4.6', 'gpt-5.4', 'gemini-3.1-pro', 'deepseek-v3.2'].filter(
-    (v, i, a) => a.indexOf(v) === i,
-  );
+export function demoAnalysis(model: string, demoMismatch = false): Analysis {
+  const expected = model.split('/').slice(1).join('/');
+  const id = demoMismatch ? 'claude-haiku-4.5' : expected;
+  const candidates = [
+    id,
+    expected,
+    'claude-sonnet-4.6',
+    'gpt-5.4',
+    'gemini-3.1-pro',
+    'deepseek-v3.2',
+  ].filter((v, i, a) => a.indexOf(v) === i);
   return {
     decision: 'scored',
     prediction: id,
@@ -82,7 +88,11 @@ export function demoAnalysis(model: string): Analysis {
 export function demoHistory(): Job {
   const createdAt = new Date(Date.now() - 3600_000).toISOString();
   const config: RunConfig = {
-    targets: demoModels.slice(0, 2).map((m) => ({ model: m.id })),
+    targets: demoAccounts.slice(0, 2).map((account) => ({
+      model: demoModels[0].id,
+      account: account.id,
+      accountName: account.name,
+    })),
     api: 'auto',
     effort: '',
     serviceTier: 'default',
@@ -103,7 +113,7 @@ export function demoHistory(): Job {
     results: config.targets.map((target, i) => ({
       id: `demo-${i}`,
       target,
-      api: i ? 'responses' : 'messages',
+      api: 'messages',
       state: 'completed',
       samples: [0, 1, 2].map(() => ({
         state: 'complete',
@@ -122,7 +132,7 @@ export function demoHistory(): Job {
         provider: target.model.split('/')[0],
         model: target.model,
       })),
-      analysis: demoAnalysis(target.model),
+      analysis: demoAnalysis(target.model, i === 1),
       error: null,
     })),
   };

@@ -32,13 +32,26 @@ magpie plugin add github:Shmi11y/magpie-fingerprint
 ```
 
 Open **Fingerprint** in the sidebar, or choose **Fingerprint** from a provider's menu.
-Choose a provider and account above the model list, then check the models to test. Switch accounts to add the same model again and review the pairs under Detection targets. Choose Automatic routing to use the gateway's default route. Each selected pair sends three requests and uses the corresponding quota.
+
+## Account monitoring
+
+Select models by provider, review the account and request counts, set an interval and click **Save and start first round**. Each account and model pair uses three requests. The service queues batches of up to 24 pairs and continues while the page is closed. An overdue monitor runs once on service restart.
+
+Each round includes new cached accounts for configured providers. Select models for new providers. The dashboard flags unavailable models, prioritizes suspected degradation and failures, and offers details and manual verdicts. Pausing stops subsequent batches. Cancel the current batch separately. At 200 batches only the oldest automatic monitoring records rotate. If other history fills the available space, clear some manually.
+
+For a one-off test, expand **Manual fingerprint test**. Choose a provider and account above the model list, then check the models to test. Switch accounts to add the same model again and review the pairs under Detection targets. Choose Automatic routing to use the gateway's default route. Each selected pair sends three requests and uses the corresponding quota.
 
 ## Scheduled tests and history
 
-Choose your targets and run settings, then select **Save as scheduled preset**. Set the name and interval and enable the preset under **Scheduled tests**. The first run starts after one interval. Magpie can run scheduled batches while the plugin page is closed. Batches run one at a time and intervals missed while Magpie is closed are skipped.
+Choose your targets and run settings, then select **Save as scheduled preset**. Set the name and interval and enable the preset under **Custom schedules**. The first run starts after one interval. Magpie can run scheduled batches while the plugin page is closed. Batches run one at a time and intervals missed while Magpie is closed are skipped.
 
 Scheduled runs show the preset name in **History**. Once the current batch finishes, **Clear history** removes all runs and keeps the presets. Temporary custom headers apply to manual runs only.
+
+## Account verdicts
+
+**Account monitoring** shows the latest run for each pinned account and model. With three valid samples and an exact reference match, the target must rank first at 75% or higher to be marked **Normal**. The plugin marks **Suspected degradation** if the target is at or below 10% and another candidate leads at 80% or higher. These percentages come from the fingerprint reference bank. Weaker evidence is inconclusive, and sampling or routing errors are shown as failures.
+
+Edit the verdict on the account page or in the result details. A manual override applies to that run and can be reset. History and JSON exports retain the original automatic verdict and evidence. The override workflow is inspired by [gateway-ops](https://github.com/guliansheng/gateway-ops#分组降智测试).
 
 ## Development
 

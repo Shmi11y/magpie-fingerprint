@@ -1,0 +1,54 @@
+import type { AccountVerdict, Job, ManualVerdict, TargetResult } from './types';
+
+export const MANUAL_VERDICTS = ['normal', 'degraded', 'pending'] as const satisfies ManualVerdict[];
+// These are conservative UI heuristics for the detector's closed-set probabilities.
+export const NORMAL_MIN = 0.75;
+export const DEVIATION_MAX_EXPECTED = 0.1;
+export const DEVIATION_MIN_ALTERNATIVE = 0.8;
+
+const modelId = (id: string) => id.trim().toLowerCase().split('/').at(-1);
+const probability = (value: number | null | undefined): value is number =>
+  typeof value === 'number' && value >= 0 && value <= 1;
+
+export function assessAccount(result: TargetResult): AccountVerdict | undefined {
+  if (!result.target.account || result.state === 'running' || result.state === 'queued') return;
+  if (result.provenance.some((item) => item.mismatch))
+    return { automatic: 'failed', reason: 'route-mismatch' };
+  if (result.state === 'cancelled') return { automatic: 'pending', reason: 'cancelled' };
+  if (result.state === 'failed') return { automatic: 'failed', reason: 'run-failed' };
+  const analysis = result.analysis;
+  if (
+    analysis?.decision !== 'scored' ||
+    analysis.used_outputs !== 3 ||
+    analysis.probability_status !== 'reference_calibrated'
+  )
+    return { automatic: 'pending', reason: 'insufficient' };
+
+  const expectedId = modelId(result.target.model);
+  const expectedMatches = analysis.results.filter(
+    (candidate) => modelId(candidate.model) === expectedId,
+  );
+  if (expectedMatches.length !== 1) return { automatic: 'pending', reason: 'missing-reference' };
+  const [expected] = expectedMatches;
+  const best = analysis.results[0];
+  if (!probability(expected.probability) || !probability(best?.probability))
+    return { automatic: 'pending', reason: 'insufficient' };
+
+  const evidence = {
+    expected: { model: expected.model, probability: expected.probability },
+    best: { model: best.model, probability: best.probability },
+  };
+  if (best === expected && expected.probability >= NORMAL_MIN)
+    return { automatic: 'normal', reason: 'match', ...evidence };
+  if (
+    best !== expected &&
+    expected.probability <= DEVIATION_MAX_EXPECTED &&
+    best.probability >= DEVIATION_MIN_ALTERNATIVE
+  )
+    return { automatic: 'degraded', reason: 'different', ...evidence };
+  return { automatic: 'pending', reason: 'uncertain', ...evidence };
+}
+
+export function addAccountVerdicts(job: Job) {
+  for (const result of job.results) result.verdict ??= assessAccount(result);
+}

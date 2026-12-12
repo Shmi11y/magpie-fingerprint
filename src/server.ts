@@ -23,12 +23,16 @@ import {
 } from './reference-bank';
 import { serviceIdentity, VERSION } from './service-identity';
 import { createJob, normalizeRunConfig, runJob } from './detector';
+import { addAccountVerdicts, MANUAL_VERDICTS } from './verdict';
 import { nextPresetTime, presetInput, Presets } from './presets';
+import { monitorTargets } from './account-monitor';
+import { ACCOUNT_MONITOR_ID, MAX_TARGETS } from './types';
 import { demoModels, demoAccounts, demoHistory, demoAnalysis } from './demo';
 import type {
   Account,
   BankUpdate,
   Job,
+  ManualVerdict,
   Model,
   Preset,
   PresetInput,
@@ -91,6 +95,7 @@ export async function startServer(input: Options = {}) {
     creatingJob = false,
     clearingHistory = false;
   let historyRevision = 0;
+  let monitorRunning = false;
   let scheduleTimer: ReturnType<typeof setTimeout> | undefined;
   let scheduleAttempt: Promise<void> | undefined;
   const busy = () => active.size > 0 || creatingJob || clearingHistory;
@@ -527,6 +532,7 @@ export async function startServer(input: Options = {}) {
           r.state = 'cancelled';
           r.analysis = null;
         }
+      addAccountVerdicts(job);
       // Publish completion after releasing the run, and queue its final write
       // before a new batch or a history deletion can touch the store.
       active.delete(job.id);
@@ -539,14 +545,19 @@ export async function startServer(input: Options = {}) {
     config: RunConfig,
     headers: Record<string, string> = {},
     preset?: Preset,
+    waitForFinish = false,
+    cat?: { models: Model[]; accounts: Account[] },
+    recycle?: Job,
   ): Promise<Job | undefined> {
-    if (store.jobs.size >= 200)
+    if (store.jobs.size >= 200 && !recycle)
       throw new RequestError(
         'History limit reached (200 batches). Export and delete older batches first.',
         409,
       );
-    const cat = await catalog();
-    if (catalogError) throw new RequestError(catalogError, 503);
+    if (!cat) {
+      cat = await catalog();
+      if (catalogError) throw new RequestError(catalogError, 503);
+    }
     // Reject malformed targets before allowing any reference download.
     const job = createJob(config, cat.models, '', cat.accounts);
     if (Object.keys(headers).length) job.config.headerNames = Object.keys(headers);
@@ -575,14 +586,53 @@ export async function startServer(input: Options = {}) {
       if (closed) throw new RequestError('Plugin service stopped', 503);
       return;
     }
+    if (recycle) {
+      try {
+        await store.remove(recycle.id);
+      } catch (error) {
+        await store.remove(job.id);
+        throw error;
+      }
+    }
     store.jobs.set(job.id, job);
     historyRevision++;
-    void launch(job, engine, headers).catch((e) => {
+    const done = launch(job, engine, headers).catch((e) => {
       job.state = 'failed';
       job.error = `Could not save task history: ${gateway.redact(e)}`;
       emit(job);
     });
+    if (waitForFinish) await done;
     return job;
+  }
+
+  async function runMonitor(preset: Preset) {
+    const cat = await catalog();
+    if (catalogError) throw new RequestError(catalogError, 503);
+    const targets = monitorTargets(preset.monitorModels ?? [], cat.models, cat.accounts);
+    if (!targets.length)
+      throw new RequestError('No accounts have an available monitored model.', 409);
+    const batches = Math.ceil(targets.length / MAX_TARGETS);
+    const old = store
+      .list()
+      .filter((job) => job.preset?.id === ACCOUNT_MONITOR_ID)
+      .reverse();
+    const excess = Math.max(0, store.jobs.size + batches - 200);
+    if (excess > old.length)
+      throw new RequestError('Free up detection history before monitoring these accounts.', 409);
+    // Recycle only earlier account-monitor batches to keep recurring runs going.
+    for (let offset = 0; offset < targets.length; offset += MAX_TARGETS) {
+      if (closed || presets.get(preset.id) !== preset) break;
+      const recycle = store.jobs.size >= 200 ? old.shift() : undefined;
+      const batch = targets.slice(offset, offset + MAX_TARGETS);
+      const waves = Math.ceil(batch.length / preset.config.targetParallel);
+      const config = {
+        ...preset.config,
+        targets: batch,
+        deadlineSeconds: Math.min(900, Math.max(preset.config.deadlineSeconds, 75 * waves)),
+      };
+      const job = await queueJob(config, {}, preset, true, cat, recycle);
+      if (!job || job.state === 'cancelled') break;
+    }
   }
 
   function armSchedule(minDelay = 0) {
@@ -628,14 +678,83 @@ export async function startServer(input: Options = {}) {
       current === next ? claimed : current,
     );
     if (result !== claimed || presets.get(next.id) !== claimed || closed) return;
+    monitorRunning = claimed.id === ACCOUNT_MONITOR_ID;
     try {
-      await queueJob(claimed.config, {}, claimed);
+      if (monitorRunning) await runMonitor(claimed);
+      else await queueJob(claimed.config, {}, claimed);
     } catch (error) {
       if (!closed)
         await presets.update(claimed.id, (current) =>
           current === claimed ? { ...claimed, error: gateway.redact(error) } : current,
         );
+    } finally {
+      if (monitorRunning && !closed) {
+        const finish = Date.now();
+        await presets
+          .update(claimed.id, (current) =>
+            current?.nextRunAt === claimed.nextRunAt && claimed.nextRunAt <= finish
+              ? { ...current, nextRunAt: nextPresetTime(claimed, finish) }
+              : current,
+          )
+          .finally(() => {
+            monitorRunning = false;
+          });
+      } else monitorRunning = false;
     }
+  }
+
+  async function changeMonitor(body: {
+    action?: string;
+    models?: string[];
+    intervalMinutes?: number;
+  }) {
+    const action = body?.action;
+    if (action === 'save') {
+      const cat = await catalog();
+      if (catalogError) throw new RequestError(catalogError, 503);
+      const ids = body.models;
+      if (
+        !Array.isArray(ids) ||
+        !ids.length ||
+        new Set(ids).size !== ids.length ||
+        ids.some((id) => typeof id !== 'string' || !cat.models.some((model) => model.id === id))
+      )
+        throw new RequestError('Select available models for account monitoring.', 400);
+      const targets = monitorTargets(ids, cat.models, cat.accounts);
+      if (!targets.length)
+        throw new RequestError('Select a model from a provider with an account.', 400);
+      const draft = presetInput({
+        name: 'Account monitoring',
+        intervalMinutes: body.intervalMinutes,
+        config: {
+          targets: [],
+          api: 'auto',
+          effort: '',
+          serviceTier: 'default',
+          strict: false,
+          targetParallel: 2,
+          sampleParallel: 3,
+          deadlineSeconds: 300,
+        },
+      });
+      return presets.update(ACCOUNT_MONITOR_ID, (current) => ({
+        ...draft,
+        id: ACCOUNT_MONITOR_ID,
+        monitorModels: ids,
+        nextRunAt: current?.nextRunAt != null ? nextPresetTime(draft) : Date.now(),
+      }));
+    }
+    if (!['pause', 'resume', 'run'].includes(action ?? ''))
+      throw new RequestError('Unknown account monitoring action.', 400);
+    return presets.update(ACCOUNT_MONITOR_ID, (current) => {
+      if (!current) throw new RequestError('Set up account monitoring first.', 404);
+      if (action === 'run' && monitorRunning)
+        throw new RequestError('Account monitoring is already running.', 409);
+      if (action === 'run' && current.nextRunAt === null)
+        throw new RequestError('Resume account monitoring first.', 409);
+      if (action === 'resume' && current.nextRunAt !== null) return current;
+      return { ...current, nextRunAt: action === 'pause' ? null : Date.now(), error: undefined };
+    });
   }
 
   async function readPreset(value: Partial<PresetInput>) {
@@ -694,6 +813,7 @@ export async function startServer(input: Options = {}) {
                 jobs: store.list(),
                 presets: presets.list(),
                 historyRevision,
+                monitorRunning,
                 bank: bankInfo(),
                 bankStatus: await bankStatus(),
                 bankUpdate,
@@ -712,10 +832,16 @@ export async function startServer(input: Options = {}) {
               response = json({
                 presets: presets.list(),
                 historyRevision,
+                monitorRunning,
+                ...(!catalogError && models.length ? { catalog: { models, accounts } } : {}),
                 ...(url.searchParams.get('since') === String(historyRevision)
                   ? {}
                   : { jobs: store.list() }),
               });
+            } else if (path === '/api/monitor' && req.method === 'POST') {
+              const monitor = await changeMonitor(JSON.parse(await boundedText(req, 16384)));
+              armSchedule();
+              response = json(monitor);
             } else if (path === '/api/presets' && req.method === 'POST') {
               const draft = await readPreset(JSON.parse(await boundedText(req, 16384)));
               const id = uuid();
@@ -723,6 +849,8 @@ export async function startServer(input: Options = {}) {
               response = json(preset, 201);
             } else if (/^\/api\/presets\/[\w-]+$/.test(path)) {
               const id = path.split('/').at(-1)!;
+              if (id === ACCOUNT_MONITOR_ID)
+                throw new RequestError('Use the account monitor settings.', 400);
               if (req.method === 'POST') {
                 const body = JSON.parse(await boundedText(req, 16384));
                 const draft =
@@ -803,6 +931,44 @@ export async function startServer(input: Options = {}) {
                 },
                 error ? 503 : 200,
               );
+            } else if (
+              /^\/api\/jobs\/[\w-]+\/results\/[\w-]+\/verdict$/.test(path) &&
+              req.method === 'POST'
+            ) {
+              const [, , , jobId, , resultId] = path.split('/');
+              const input = JSON.parse(await boundedText(req, 1024)) as {
+                status?: ManualVerdict | null;
+              } | null;
+              const status = input?.status;
+              if (status !== null && (!status || !MANUAL_VERDICTS.includes(status)))
+                throw new RequestError('Invalid account verdict.', 400);
+              const job = await store.update(jobId, (current) => {
+                if (!isTerminal(current) || active.has(current.id))
+                  throw new RequestError(
+                    'Wait for the batch to finish before changing a verdict.',
+                    409,
+                  );
+                const result = current.results.find((target) => target.id === resultId);
+                if (!result?.verdict) throw new RequestError('Account verdict not found.', 404);
+                const { override, ...automatic } = result.verdict;
+                const nextStatus = status === automatic.automatic ? null : status;
+                if ((override?.status ?? null) === nextStatus) return current;
+                const verdict = nextStatus
+                  ? {
+                      ...automatic,
+                      override: { status: nextStatus, updatedAt: new Date().toISOString() },
+                    }
+                  : automatic;
+                return {
+                  ...current,
+                  results: current.results.map((item) =>
+                    item === result ? { ...item, verdict } : item,
+                  ),
+                };
+              });
+              if (!job) throw new RequestError('Job not found', 404);
+              historyRevision++;
+              response = json(job);
             } else {
               const m = path.match(/^\/api\/jobs\/([\w-]+)(?:\/(cancel|events|export))?$/);
               const job = m ? store.jobs.get(m[1]) : undefined;
@@ -994,6 +1160,7 @@ export async function startServer(input: Options = {}) {
     await presets.load();
     if (firstDemoLoad) {
       const job = demoHistory();
+      addAccountVerdicts(job);
       await store.save(job);
       store.jobs.set(job.id, job);
     }
