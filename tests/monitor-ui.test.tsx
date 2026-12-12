@@ -4,14 +4,27 @@ import { demoAccounts, demoHistory, demoModels } from '../src/demo';
 import { addAccountVerdicts } from '../src/verdict';
 import { AccountVerdicts } from '../web/account-verdict';
 import { MonitorSettings } from '../web/monitor-settings';
+import { resolveProvider } from '../web/provider-picker';
 
-test('account status hides account details and statistics until a provider is selected', () => {
+const codexAccounts = [...demoAccounts, { provider: 'codex', id: 'codex-a', name: 'Codex A' }];
+const codexModels = [...demoModels, { ...demoModels[1], id: 'codex/gpt-5.5', provider: 'codex' }];
+
+test('Codex becomes the default when accounts arrive, without overriding a manual choice', () => {
+  expect(resolveProvider([], '')).toBe('');
+  expect(resolveProvider(codexAccounts, '')).toBe('codex');
+  expect(resolveProvider(codexAccounts, 'openai')).toBe('openai');
+  expect(resolveProvider(codexAccounts, 'removed')).toBe('codex');
+  expect(resolveProvider(demoAccounts, 'codex')).toBe('');
+  expect(resolveProvider([{ ...demoAccounts[0], provider: 'Codex' }], '')).toBe('Codex');
+});
+
+test('account status opens with only Codex accounts, or asks for a provider when absent', () => {
   const render = (accounts = demoAccounts) =>
     renderToStaticMarkup(
       <AccountVerdicts
         provider=""
         onProviderChange={() => {}}
-        availableModels={demoModels}
+        availableModels={codexModels}
         accounts={accounts}
         jobs={[demoHistory()]}
         monitoredModels={[]}
@@ -24,8 +37,13 @@ test('account status hides account details and statistics until a provider is se
   expect(html).toContain('请选择供应商');
   expect(html).not.toContain('Demo A');
   expect(html).not.toContain('lab-stats');
-  expect(html).not.toContain('lab-card');
+  expect(html).not.toContain('status-row');
   expect(render([])).toContain('暂无可识别的订阅账号');
+  const codex = render(codexAccounts);
+  expect(codex).toContain('codex · 1 个账号');
+  expect(codex).toContain('Codex A');
+  expect(codex).not.toContain('Demo A');
+  expect(codex).not.toContain('请选择供应商');
 });
 
 test('account status scopes counts, trends, verdicts and missing models to one provider', () => {
@@ -49,7 +67,10 @@ test('account status scopes counts, trends, verdicts and missing models to one p
   expect(html).toContain('疑似降智 · 1');
   expect(html).toContain('anthropic · 2 个账号');
   expect(html).toContain('趋势与详情');
-  expect(html).toContain('修改标记');
+  expect(html).toContain('status-row');
+  expect(html).not.toContain('lab-bars');
+  expect(html).not.toContain('修改标记');
+  expect(html).not.toContain('检测失败 · 0');
   expect(html).not.toContain('Demo C');
   expect(html).not.toContain('暂无可用模型 · 1');
   const other = render('openai');
@@ -61,7 +82,39 @@ test('account status scopes counts, trends, verdicts and missing models to one p
   expect(render()).toContain('正常 · 2');
 });
 
-test('first setup requires an explicit provider and model before any account is included', () => {
+test('automatic tests default to Codex without selecting a model or changing an existing plan', () => {
+  const render = (monitor?: Preset) =>
+    renderToStaticMarkup(
+      <MonitorSettings
+        accounts={codexAccounts}
+        models={codexModels}
+        monitor={monitor}
+        running={false}
+        ready
+        locale="zh-Hans"
+        onAction={async () => false}
+      />,
+    );
+  const initial = render();
+  expect(initial).toContain('codex · 1 个账号');
+  expect(initial).toContain('监测模型');
+  expect(initial).toContain('覆盖 0/4 个账号 · 每轮 0 次请求');
+  expect(initial).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
+  const saved = render({
+    id: 'account-monitor',
+    name: 'demo',
+    config: demoHistory().config,
+    intervalMinutes: 60,
+    nextRunAt: null,
+    monitorModels: [demoModels[0].id],
+  });
+  expect(saved).toContain('codex · 1 个账号');
+  expect(saved).toContain('移除 anthropic · Claude Sonnet 4.6');
+  expect(saved).toContain('覆盖 2/4 个账号 · 每轮 6 次请求');
+  expect(saved).toContain('已暂停');
+});
+
+test('without Codex, first setup requires an explicit provider and model', () => {
   const html = renderToStaticMarkup(
     <MonitorSettings
       accounts={demoAccounts}

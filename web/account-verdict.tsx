@@ -1,5 +1,5 @@
-import { seriesByAccount, Timeline, Trend, score } from './telemetry';
-import { MagnifyingGlass, ChartBar } from '@phosphor-icons/react';
+import { seriesByAccount, Trend, score } from './telemetry';
+import { MagnifyingGlass, CaretDown } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
 import type {
   Account,
@@ -17,7 +17,7 @@ import {
   NORMAL_MIN,
 } from '../src/verdict';
 import { AppMenu } from './AppMenu';
-import { ProviderPicker } from './provider-picker';
+import { ProviderPicker, resolveProvider } from './provider-picker';
 import type { Locale } from './locale';
 
 type VerdictChange = (
@@ -152,7 +152,7 @@ export function VerdictEvidence({ verdict, locale }: { verdict: AccountVerdict; 
 }
 
 export function AccountVerdicts({
-  provider,
+  provider: selectedProvider,
   onProviderChange,
   jobs,
   accounts,
@@ -176,6 +176,7 @@ export function AccountVerdicts({
     close: () => void,
   ) => React.ReactNode;
 }) {
+  const provider = resolveProvider(accounts, selectedProvider);
   const members = provider ? accounts.filter((account) => account.provider === provider) : [];
   const latest = useMemo(() => seriesByAccount(jobs, provider), [jobs, provider]);
   const tr = (a: string, b: string, c: string) => translate(locale, a, b, c);
@@ -184,10 +185,11 @@ export function AccountVerdicts({
   const available = new Set(availableModels.map((model) => model.id));
   const providers = new Set(availableModels.map((model) => model.provider));
   const unavailable = translate(locale, '暂无可用模型', '暫無可用模型', 'Model unavailable');
-  const unconfigured = translate(locale, '未配置监测模型', '未設定監測型號', 'No monitored model');
   const priority = ['degraded', 'failed', 'pending', 'unavailable', 'untested', 'normal'] as const;
+  const displayOrder = ['degraded', 'failed', 'pending', 'normal', 'untested', 'unavailable'];
   const [filter, setFilter] = useState<(typeof priority)[number]>();
   const [detail, setDetail] = useState<string>();
+  const [detailModel, setDetailModel] = useState<string>();
   const rows = members
     .map((account) => {
       const key = JSON.stringify([account.provider, account.id]);
@@ -203,9 +205,10 @@ export function AccountVerdicts({
       const status =
         priority.find((s) => statuses.includes(s)) ??
         (providers.has(account.provider) ? 'untested' : 'unavailable');
-      return { key, account, results, models, status };
+      const primary = models[statuses.indexOf(status)];
+      return { key, account, results, models, status, primary };
     })
-    .sort((a, b) => priority.indexOf(a.status) - priority.indexOf(b.status));
+    .sort((a, b) => displayOrder.indexOf(a.status) - displayOrder.indexOf(b.status));
   const activeFilter = rows.some((row) => row.status === filter) ? filter : undefined;
   const query = search.trim().toLowerCase();
   const visible = rows.filter(
@@ -277,9 +280,11 @@ export function AccountVerdicts({
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
-        <small>
-          {visible.length} / {members.length}
-        </small>
+        {visible.length !== members.length && (
+          <small>
+            {visible.length} / {members.length}
+          </small>
+        )}
       </div>
       <div className="lab-stats">
         <button
@@ -291,19 +296,17 @@ export function AccountVerdicts({
             setSearch('');
           }}
         >
-          <strong>{members.length}</strong>
-          {tr('全部账号', '全部帳號', 'All accounts')}
+          {tr('全部', '全部', 'All')} <strong>{members.length}</strong>
         </button>
         {(['normal', 'degraded', 'pending', 'failed', 'untested', 'unavailable'] as const).map(
           (status) => {
             const count = rows.filter((row) => row.status === status).length;
-            if (!count && status === 'unavailable') return null;
+            if (!count) return null;
             return (
               <button
                 type="button"
                 key={status}
                 className={status}
-                disabled={!count}
                 aria-pressed={activeFilter === status}
                 aria-label={labels[status] + ' · ' + count}
                 onClick={() => {
@@ -311,8 +314,7 @@ export function AccountVerdicts({
                   setOnlyIssues(false);
                 }}
               >
-                <strong>{count}</strong>
-                {labels[status]}
+                {labels[status]} <strong>{count}</strong>
               </button>
             );
           },
@@ -323,87 +325,129 @@ export function AccountVerdicts({
           {tr('没有符合条件的账号', '沒有符合條件的帳號', 'No matching accounts')}
         </p>
       ) : (
-        <div className="lab-grid">
-          {visible.map(({ key, account, models, results }) => {
-            const expanded = models.some(
-              (model) => detail && results?.get(model)?.[0].result.id === detail,
-            );
+        <div className="list status-list">
+          <div className="status-columns status-head" aria-hidden="true">
+            <span>{tr('账号', '帳號', 'Account')}</span>
+            <span>{tr('状态', '狀態', 'Status')}</span>
+            <span>{tr('模型', '模型', 'Model')}</span>
+            <span>{tr('目标概率', '目標機率', 'Target')}</span>
+            <span>{tr('最近检测', '最近檢測', 'Last test')}</span>
+          </div>
+          {visible.map(({ key, account, models, results, status, primary }) => {
+            const summary = results?.get(primary)?.[0];
+            const expanded = detail === key;
+            const model =
+              expanded && detailModel && models.includes(detailModel) ? detailModel : primary;
+            const points = results?.get(model) ?? [];
+            const entry = points[0];
+            const name = account.name || account.id;
+            const modelName = (id: string) => id.slice(account.provider.length + 1);
+            const caption = tr('趋势与详情', '趨勢與詳情', 'Trend & details');
+            const timestamp = summary && new Date(summary.job.createdAt);
+            const Row = models.length ? 'button' : 'div';
             return (
-              <article key={key} className={expanded ? 'lab-card wide' : 'lab-card'}>
-                <header title={account.id}>{account.name || account.id}</header>
-                {account.name && account.name !== account.id && (
-                  <small className="lab-id">{account.id}</small>
-                )}
-                {!models.length && (
-                  <p className="lab-meta">
-                    {providers.has(account.provider) ? unconfigured : unavailable}
-                  </p>
-                )}
-                {models.map((model) => {
-                  const points = results?.get(model) ?? [];
-                  const entry = points[0];
-                  const open = entry && detail === entry.result.id;
-                  return (
-                    <div className="lab-model" key={model}>
-                      <div className="lab-flex">
-                        <strong title={model}>{model.slice(account.provider.length + 1)}</strong>
-                        {!available.has(model) ? (
-                          <small>{unavailable}</small>
-                        ) : entry ? (
-                          <VerdictBadge verdict={entry.verdict} locale={locale} />
-                        ) : (
-                          <small>{labels.untested}</small>
-                        )}
-                      </div>
-                      {entry && (
-                        <>
-                          <Timeline points={points.slice(0, 24)} locale={locale} />
-                          <div className="lab-flex">
-                            <small>
-                              {tr('目标概率', '目標機率', 'Target')} <b>{score(entry)}</b>
-                            </small>
-                            <small>
-                              {new Date(entry.job.createdAt).toLocaleString(locale, {
-                                day: '2-digit',
-                                month: 'short',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </small>
-                          </div>
-                          <div className="lab-card-controls">
-                            <button
-                              type="button"
-                              className="ghost-button"
-                              aria-expanded={!!open}
-                              onClick={() => setDetail(open ? undefined : entry.result.id)}
-                            >
-                              <ChartBar size={15} />
-                              {open
-                                ? tr('收起详情', '收起詳情', 'Close')
-                                : tr('趋势与详情', '趨勢與詳情', 'Trend & details')}{' '}
-                              · {points.length}
-                            </button>
-                            <VerdictEditor
-                              locale={locale}
-                              verdict={entry.verdict}
-                              onChange={(s) => onChange(entry.job.id, entry.result.id, s)}
-                            />
-                          </div>
-                          {open && (
-                            <Trend
-                              points={points}
-                              locale={locale}
-                              render={(p) =>
-                                renderDetails(p.result, p.job.demo, () => setDetail(undefined))
-                              }
-                            />
-                          )}
-                        </>
+              <article className="status-item" key={key}>
+                <Row
+                  className="status-columns status-row"
+                  {...(models.length
+                    ? {
+                        type: 'button' as const,
+                        'aria-expanded': expanded,
+                        title: caption,
+                        onClick: () => {
+                          setDetail(expanded ? undefined : key);
+                          setDetailModel(undefined);
+                        },
+                      }
+                    : {})}
+                >
+                  <span
+                    className="status-name"
+                    title={name === account.id ? name : name + ' · ' + account.id}
+                  >
+                    {name}
+                  </span>
+                  <span className="status-mark">
+                    {summary && status !== 'unavailable' ? (
+                      <VerdictBadge verdict={summary.verdict} locale={locale} />
+                    ) : (
+                      <span className="lab-meta">{labels[status]}</span>
+                    )}
+                  </span>
+                  <span
+                    className="status-model"
+                    title={
+                      primary ??
+                      (status === 'untested'
+                        ? tr('未配置监测模型', '未設定監測型號', 'No monitored model')
+                        : unavailable)
+                    }
+                  >
+                    <span>{primary ? modelName(primary) : '—'}</span>
+                    {models.length > 1 && <small>+{models.length - 1}</small>}
+                  </span>
+                  <span className="status-score">{summary ? score(summary) : '—'}</span>
+                  <span className="status-time" title={timestamp?.toLocaleString(locale)}>
+                    {timestamp
+                      ? timestamp.toLocaleString(locale, {
+                          month: '2-digit',
+                          day: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: false,
+                        })
+                      : '—'}
+                  </span>
+                  {models.length > 0 && (
+                    <CaretDown size={14} aria-hidden="true" className="status-caret" />
+                  )}
+                </Row>
+                {expanded && (
+                  <div className="status-details">
+                    {name !== account.id && <small className="lab-meta">{account.id}</small>}
+                    <div className="lab-flex status-controls">
+                      {models.length > 1 ? (
+                        <AppMenu
+                          label={tr('查看模型', '查看模型', 'View model')}
+                          value={model}
+                          options={models.map((id) => {
+                            const verdict = results?.get(id)?.[0]?.verdict;
+                            const state = !available.has(id)
+                              ? unavailable
+                              : verdict
+                                ? statusLabel(locale, verdict.override?.status ?? verdict.automatic)
+                                : labels.untested;
+                            return { value: id, label: modelName(id) + ' · ' + state };
+                          })}
+                          onChange={setDetailModel}
+                        />
+                      ) : (
+                        <strong>{modelName(model)}</strong>
+                      )}
+                      {entry ? (
+                        <VerdictEditor
+                          locale={locale}
+                          verdict={entry.verdict}
+                          onChange={(s) => onChange(entry.job.id, entry.result.id, s)}
+                        />
+                      ) : (
+                        <span className="lab-meta">
+                          {available.has(model) ? labels.untested : unavailable}
+                        </span>
                       )}
                     </div>
-                  );
-                })}
+                    {entry && (
+                      <Trend
+                        key={model}
+                        points={points}
+                        locale={locale}
+                        render={(p) =>
+                          renderDetails(p.result, p.job.demo, () => setDetail(undefined))
+                        }
+                      />
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}

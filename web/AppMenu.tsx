@@ -2,12 +2,13 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 
-export type AppMenuOption = { value: string; label: string };
+export type AppMenuOption = { value: string; label: string; detail?: string };
 
 type AppMenuProps = {
   label: string;
   value: string;
   placeholder?: string;
+  search?: { placeholder: string; empty: string };
   options: AppMenuOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
@@ -18,7 +19,8 @@ export function AppMenu({
   label,
   value,
   placeholder,
-  options,
+  search,
+  options: choices,
   onChange,
   disabled = false,
 }: AppMenuProps) {
@@ -27,6 +29,13 @@ export function AppMenu({
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLowerCase();
+  const options =
+    search && term
+      ? choices.filter((option) => (option.label + ' ' + option.value).toLowerCase().includes(term))
+      : choices;
   const keyboardNavigation = useRef(true);
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<{
@@ -50,7 +59,7 @@ export function AppMenu({
       const margin = 8;
       const gap = 4;
       const width = Math.min(
-        Math.max(rect.width, 170),
+        Math.max(rect.width, search ? 300 : 170),
         Math.max(0, window.innerWidth - margin * 2),
       );
       const below = Math.max(0, window.innerHeight - rect.bottom - gap - margin);
@@ -76,9 +85,10 @@ export function AppMenu({
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open, options.length]);
+  }, [open, options.length, query, search?.placeholder]);
   useEffect(() => {
-    if (open) list.current?.focus();
+    if (open) (searchInput.current ?? list.current)?.focus({ preventScroll: true });
+    else setQuery('');
   }, [open]);
   useEffect(() => {
     if (!open || !list.current || !keyboardNavigation.current) return;
@@ -86,10 +96,11 @@ export function AppMenu({
     if (!option) return;
     const top = option.offsetTop;
     const bottom = top + option.offsetHeight;
-    if (top < list.current.scrollTop) list.current.scrollTop = top;
+    const inset = searchInput.current?.parentElement?.offsetHeight ?? 0;
+    if (top < list.current.scrollTop + inset) list.current.scrollTop = top - inset;
     else if (bottom > list.current.scrollTop + list.current.clientHeight)
       list.current.scrollTop = bottom - list.current.clientHeight;
-  }, [active, listId, open]);
+  }, [active, listId, open, query]);
 
   useEffect(() => {
     if (!open) return;
@@ -119,6 +130,8 @@ export function AppMenu({
   };
 
   const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (search && !['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'Tab'].includes(event.key)) return;
     keyboardNavigation.current = true;
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -180,7 +193,7 @@ export function AppMenu({
         }}
       >
         <span>
-          {options.find((option) => option.value === value)?.label ?? placeholder ?? value}
+          {choices.find((option) => option.value === value)?.label ?? placeholder ?? value}
         </span>
         <span className="app-menu-chevron" aria-hidden="true">
           ⌄
@@ -189,13 +202,13 @@ export function AppMenu({
       {open &&
         createPortal(
           <div
-            id={listId}
+            id={search ? undefined : listId}
             ref={list}
             className="app-menu-list"
-            role="listbox"
-            aria-label={label}
-            aria-activedescendant={`${listId}-option-${active}`}
-            tabIndex={0}
+            role={search ? undefined : 'listbox'}
+            aria-label={search ? undefined : label}
+            aria-activedescendant={search ? undefined : `${listId}-option-${active}`}
+            tabIndex={search ? undefined : 0}
             style={position ? { ...position, visibility: 'visible' } : { visibility: 'hidden' }}
             onKeyDown={onListKeyDown}
             onBlur={(event) => {
@@ -206,31 +219,67 @@ export function AppMenu({
                 setOpen(false);
             }}
           >
-            {options.map((option, index) => (
-              <button
-                key={option.value}
-                id={`${listId}-option-${index}`}
-                type="button"
-                role="option"
-                aria-selected={option.value === value}
-                className={[
-                  option.value === value ? 'selected' : '',
-                  index === active ? 'active' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                tabIndex={-1}
-                onMouseMove={(event) => {
-                  if (!event.movementX && !event.movementY) return;
-                  keyboardNavigation.current = false;
-                  setActive(index);
-                }}
-                onClick={() => choose(index)}
-              >
-                <span>{option.label}</span>
-                {option.value === value && <span aria-hidden="true">✓</span>}
-              </button>
-            ))}
+            {search && (
+              <div className="app-menu-search">
+                <input
+                  ref={searchInput}
+                  type="search"
+                  role="combobox"
+                  aria-expanded="true"
+                  aria-controls={listId}
+                  aria-activedescendant={options.length ? `${listId}-option-${active}` : undefined}
+                  aria-label={search.placeholder}
+                  placeholder={search.placeholder}
+                  value={query}
+                  onChange={(e) => {
+                    keyboardNavigation.current = true;
+                    setQuery(e.target.value);
+                    setActive(0);
+                    if (list.current) list.current.scrollTop = 0;
+                  }}
+                />
+              </div>
+            )}
+            <div
+              className="app-menu-options"
+              id={search ? listId : undefined}
+              role={search ? 'listbox' : undefined}
+              aria-label={search ? label : undefined}
+            >
+              {options.map((option, index) => (
+                <button
+                  key={option.value}
+                  id={`${listId}-option-${index}`}
+                  type="button"
+                  role="option"
+                  aria-selected={option.value === value}
+                  className={[
+                    option.value === value ? 'selected' : '',
+                    index === active ? 'active' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  tabIndex={-1}
+                  onMouseMove={(event) => {
+                    if (!event.movementX && !event.movementY) return;
+                    keyboardNavigation.current = false;
+                    setActive(index);
+                  }}
+                  onClick={() => choose(index)}
+                >
+                  <span>
+                    {option.label}
+                    {option.detail && <small>{option.detail}</small>}
+                  </span>
+                  {option.value === value && <span aria-hidden="true">✓</span>}
+                </button>
+              ))}
+            </div>
+            {search && !options.length && (
+              <div className="muted-line" role="status">
+                {search.empty}
+              </div>
+            )}
           </div>,
           document.body,
         )}

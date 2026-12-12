@@ -35,7 +35,7 @@ Open **Fingerprint** in the sidebar, or choose **Fingerprint** from a provider's
 
 ## Automatic tests
 
-Choose a provider first, then add its models. Codex appears first when available. The initial selection is empty. Switching providers keeps selected models visible. Click × to remove a model.
+If you have a Codex account, **Automatic tests** selects Codex by default. Otherwise, choose a provider first. No models are selected on initial setup. Switching providers keeps selected models visible. Click × to remove a model.
 
 Review the account and request counts, set an interval and click **Save and start first round**. Each account and model pair uses three requests. The service queues batches of up to 24 pairs and continues while the page is closed. An overdue monitor runs once on service restart.
 
@@ -47,7 +47,7 @@ If enabled, failed checks and suspected degradation in monitor batches generate 
 
 ## Manual test
 
-Open **Manual test** below **Automatic tests**. The provider menu in Magpie opens this page directly. Choose a provider and account above the model list, then check the models to test. Switch accounts to add the same model again and review the pairs under Detection targets. Choose Automatic routing to use the gateway's default route. Each selected pair sends three requests and uses the corresponding quota.
+Open **Manual test** below **Automatic tests**. The provider menu in Magpie opens this page directly. The layout matches **Automatic tests**, with Codex selected by default when available. Choose an account, then search for a model and select it. Switch accounts to add the same model again. Check the selected pairs and request estimate before starting. Choose Automatic routing to use the gateway's default route. Each selected pair sends three requests and uses the corresponding quota.
 
 ## History
 
@@ -55,9 +55,9 @@ Configure recurring tests in **Automatic tests**. Legacy custom schedules remain
 
 ## Account status
 
-Choose a provider in **Account status** to see only its account cards and counts. Codex appears first when available. Changing the provider on this page leaves your automatic tests unchanged. Suspected degradation and failures appear first.
+**Account status** opens with a compact list of Codex accounts and status counts when a Codex account is available. Otherwise, choose a provider first. Changing the provider on this page leaves your automatic tests unchanged. Suspected degradation and failures appear first.
 
-The account status and sampling views draw on [Magpie Fingerprint Lab](https://github.com/2010384626/Magpie-Fingerprint-Lab). Search by account or model, or select **Issues only**. Each model shows the last 24 verdicts. Open **Trend & details** for 24 hours, 7 days, 30 days or all history. Bar heights encode target probabilities and colors reflect verdicts including manual overrides. Click a bar to inspect the run. The hourly chart counts suspected degradation. Sample histograms use the largest number observed so far in each reply and do not affect scoring.
+The account status and sampling views draw on [Magpie Fingerprint Lab](https://github.com/2010384626/Magpie-Fingerprint-Lab). Search by account or model, or select **Issues only**. Expand an account to switch models, edit a verdict or view trends for 24 hours, 7 days, 30 days or all history. Bar heights encode target probabilities and colors reflect verdicts including manual overrides. Click a bar to inspect the run. The hourly chart counts suspected degradation. Sample histograms use the largest number observed so far in each reply and do not affect scoring.
 
 **Account status** shows the latest run for each pinned account and model. With three valid samples and an exact reference match, the target must rank first at 75% or higher to be marked **Normal**. The plugin marks **Suspected degradation** if the target is at or below 10% and another candidate leads at 80% or higher. These percentages come from the fingerprint reference bank. Weaker evidence is inconclusive, and sampling or routing errors are shown as failures.
 

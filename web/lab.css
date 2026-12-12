@@ -9,7 +9,6 @@
 }
 .lab-flex,
 .lab-filters,
-.lab-card-controls,
 .alert-row,
 .policy-alert,
 .lab-alerts summary span {
@@ -19,7 +18,6 @@
   flex-wrap: wrap;
 }
 .lab-flex,
-.lab-card-controls,
 .alert-row {
   justify-content: space-between;
 }
@@ -35,20 +33,13 @@
 }
 .lab-meta,
 .lab-heading small,
-.lab-card small,
 .lab-filters small,
 .lab-live small {
   font-size: 11.5px;
   color: var(--muted);
   font-weight: 400;
 }
-.lab-card small b {
-  color: var(--fg);
-  font-weight: 500;
-}
 .lab-flex strong,
-.lab-card header,
-.lab-id,
 .alert-row > div {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -56,28 +47,23 @@
 .lab-stats {
   display: flex;
   flex-wrap: wrap;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  overflow: hidden;
+  gap: 4px;
 }
 .lab-stats button {
-  flex: 1 1 85px;
-  padding: 12px;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 9px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
-  text-align: left;
-  color: var(--muted);
+  color: var(--fg-2);
+  cursor: pointer;
   font-size: 12px;
-  box-shadow: inset -1px 0 var(--line-2);
 }
 .lab-stats button strong {
-  font-size: 23px;
-  display: block;
-  line-height: 1.25;
-  margin-bottom: 4px;
-  color: var(--ink, var(--fg));
-  font-weight: 550;
+  color: var(--ink, currentColor);
+  font-weight: 600;
 }
 .lab-stats .normal,
 .lab-bars .normal {
@@ -94,8 +80,8 @@
   --ink: var(--amber);
 }
 .lab-stats button[aria-pressed='true'] {
-  background: var(--lab-row);
-  box-shadow: inset 0 -2px var(--ink, var(--accent));
+  color: var(--ink, var(--accent));
+  background: color-mix(in srgb, currentColor 10%, var(--card));
 }
 .lab-stats button:not(:disabled):hover,
 .page-tools .segs .opt:not(.on):hover,
@@ -155,7 +141,13 @@
   width: min(100%, 280px);
 }
 .lab-filters {
-  align-items: end;
+  align-items: center;
+}
+.lab-filters .provider-picker > span {
+  display: none;
+}
+.lab-filters .provider-picker {
+  width: min(100%, 220px);
 }
 .lab-filters label,
 .lab-filters .secondary-button {
@@ -167,56 +159,132 @@
 .account-verdicts {
   grid-template-columns: minmax(0, 1fr);
 }
-.lab-grid {
-  display: grid;
-  gap: 9px;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 265px), 1fr));
-  align-items: start;
-}
-.lab-card {
+.status-list {
   min-width: 0;
-  padding: 13px;
-  border-radius: 8px;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--line);
   background: var(--card);
-  border: 1px solid var(--line-2);
 }
-.lab-card header {
-  font-size: 14px;
-  font-weight: 600;
+.status-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(108px, 0.95fr) minmax(0, 1.4fr) 76px 110px 14px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
 }
-.lab-id {
-  display: block;
-  margin-top: 2px;
+.status-head {
+  min-height: 32px;
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--lab-surface);
 }
-.lab-model {
-  margin-top: 10px;
-  padding-top: 10px;
+.status-item {
   border-top: 1px solid var(--line-2);
-  font-size: 12px;
 }
-.lab-model > .lab-flex > strong {
+.status-row {
+  width: 100%;
+  text-align: left;
+  min-height: 39px;
+  color: var(--fg);
+  background: var(--card);
+  font-size: 12.5px;
+  border: 0;
+  border-radius: 0;
+}
+button.status-row {
+  cursor: pointer;
+}
+button.status-row:hover,
+button.status-row[aria-expanded='true'] {
+  background: var(--lab-row);
+}
+button.status-row:focus-visible {
+  outline-offset: -2px;
+}
+.status-name,
+.status-model span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.status-name {
   font-weight: 500;
+}
+.status-mark .lab-meta {
+  padding-left: 7px;
+}
+.status-time,
+.status-model,
+.status-caret,
+.status-score {
+  font-size: 12px;
+  color: var(--muted);
+}
+.status-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.status-model small {
+  flex: none;
+  color: var(--fg-2);
+}
+.status-row[aria-expanded='true'] .status-caret {
+  transform: rotate(180deg);
+}
+.status-details {
+  padding: 12px 14px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.status-controls {
+  margin-top: 4px;
+}
+.status-controls .app-menu {
+  max-width: 100%;
+}
+.status-controls strong {
   font-family: var(--code);
-  flex: 1 1 90px;
 }
-.lab-card.wide {
-  grid-column: 1/-1;
+.status-details small {
+  color: var(--muted);
 }
-.lab-card-controls {
-  margin-top: 11px;
-  gap: 5px;
+@media (max-width: 780px) {
+  .status-columns {
+    grid-template-columns: minmax(0, 1.65fr) 110px minmax(0, 1fr) 68px 14px;
+    gap: 8px;
+  }
+  .status-time,
+  .status-head > :nth-child(5) {
+    display: none;
+  }
 }
-.lab-card-controls .app-menu {
-  flex: 1;
-  max-width: 165px;
-}
-.lab-card-controls .ghost-button {
-  font-size: 11.5px;
-  gap: 4px;
-  padding-inline: 3px;
-}
-.lab-card-controls .app-menu-trigger {
-  font-size: 11.5px;
+@media (max-width: 680px) {
+  .status-head {
+    display: none;
+  }
+  .status-item:first-of-type {
+    border-top: 0;
+  }
+  .status-row {
+    grid-template-columns: minmax(0, 1fr) auto 14px;
+    gap: 3px 6px;
+    padding: 8px 10px;
+  }
+  .status-mark,
+  .status-score {
+    justify-self: end;
+  }
+  .status-caret {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+  .status-row:not(button) .status-model,
+  .status-row:not(button) .status-score {
+    display: none;
+  }
 }
 .lab-bars {
   height: 36px;
@@ -463,28 +531,14 @@
   }
 }
 @media (max-width: 680px) {
-  .lab-stats {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
   .lab-stats button {
-    padding: 9px;
-    font-size: 11px;
-  }
-  .lab-stats button strong {
-    font-size: 19px;
+    padding: 4px 6px;
   }
   .lab-plots {
     grid-template-columns: minmax(0, 1fr);
   }
   .page-tools .segs svg {
     display: none;
-  }
-  .lab-card-controls .app-menu {
-    max-width: 100%;
-  }
-  .lab-card {
-    padding: 10px;
   }
   .account-picker .provider-picker,
   .lab-filters .provider-picker {

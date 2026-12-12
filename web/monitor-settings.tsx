@@ -3,8 +3,7 @@ import { useState } from 'react';
 import { MAX_INTERVAL_MINUTES, type Account, type Model, type Preset } from '../src/types';
 import { monitorTargets } from '../src/account-monitor';
 import type { Locale } from './locale';
-import { AppMenu } from './AppMenu';
-import { ProviderPicker } from './provider-picker';
+import { ModelPicker, ProviderPicker, resolveProvider } from './provider-picker';
 
 export type MonitorAction =
   | { action: 'save'; models: string[]; intervalMinutes: number; policy: MonitorPolicy }
@@ -38,13 +37,13 @@ export function MonitorSettings({
   const next = monitor ? permittedTime(monitor, Date.now()) : 0;
   const outside = next > Date.now();
   const [busy, setBusy] = useState(false);
-  const [provider, setProvider] = useState('');
+  const [selectedProvider, setProvider] = useState('');
+  const provider = resolveProvider(accounts, selectedProvider);
   const selected = (draft?.ids ?? monitor?.monitorModels ?? []).flatMap(
     (id) => models.find((m) => m.id === id) ?? [],
   );
   const selectedIds = selected.map((m) => m.id);
   const providerModels = models.filter((m) => m.provider === provider);
-  const available = providerModels.filter((m) => !selectedIds.includes(m.id));
   const minutes = draft?.minutes ?? String(monitor?.intervalMinutes ?? 60);
   const targets = monitorTargets(selectedIds, models, accounts);
   const covered = new Set(
@@ -154,31 +153,13 @@ export function MonitorSettings({
                 onChange={setProvider}
               />
               {provider && (
-                <div className="catalog-field">
-                  <span>{tr('监测模型', '監測模型', 'Models')}</span>
-                  <AppMenu
-                    label={tr('监测模型', '監測模型', 'Models')}
-                    value=""
-                    placeholder={
-                      !providerModels.length
-                        ? tr('暂无可检测模型', '暫無可檢測模型', 'No available models')
-                        : !available.length
-                          ? tr(
-                              '该供应商的模型已全部添加',
-                              '該供應商的模型已全部加入',
-                              'All models added',
-                            )
-                          : tr(
-                              '选择模型，可添加多个',
-                              '選擇模型，可加入多個',
-                              'Choose a model to add',
-                            )
-                    }
-                    disabled={!available.length}
-                    options={available.map((model) => ({ value: model.id, label: model.name }))}
-                    onChange={(id) => setDraft({ ids: [...selectedIds, id], minutes })}
-                  />
-                </div>
+                <ModelPicker
+                  models={providerModels}
+                  locale={locale}
+                  label={tr('监测模型', '監測模型', 'Models')}
+                  selected={(id) => selectedIds.includes(id)}
+                  onAdd={(id) => setDraft({ ids: [...selectedIds, id], minutes })}
+                />
               )}
             </div>
             {selected.length > 0 && (
