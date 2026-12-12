@@ -44,11 +44,13 @@ export interface PresetInput {
   config: RunConfig;
 }
 export interface Preset extends PresetInput {
+  savedAt?: number;
   id: string;
   nextRunAt: number | null;
   lastAttemptAt?: number;
   error?: string;
   monitorModels?: string[];
+  recheck?: { at: number; targets: (Target & { resultId: string })[] };
   policy?: import('./monitor-policy').MonitorPolicy;
   usage?: { day: string; rounds: number };
 }
@@ -96,6 +98,7 @@ export interface Job {
   createdAt: string;
   finishedAt?: string;
   alert?: 'unread' | 'read';
+  changes?: { resultId: string; from?: VerdictStatus; to: VerdictStatus }[];
   state: 'queued' | 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
   config: RunConfig;
   challenges: Challenge[];
@@ -107,7 +110,14 @@ export interface Job {
 }
 export type BankUpdate =
   { state: 'idle' | 'local' | 'current' | 'updated' } | { state: 'failed'; error: string };
+export interface MonitorDraft {
+  base: number;
+  ids: string[];
+  minutes: string;
+  policy: import('./monitor-policy').MonitorPolicy;
+}
 export interface Bootstrap {
+  monitorDraft?: MonitorDraft;
   version: string;
   demo: boolean;
   models: Model[];

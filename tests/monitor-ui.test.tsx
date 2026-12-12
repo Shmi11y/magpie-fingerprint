@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { demoAccounts, demoHistory, demoModels } from '../src/demo';
 import { addAccountVerdicts } from '../src/verdict';
 import { AccountVerdicts } from '../web/account-verdict';
+import { AlertCenter } from '../web/telemetry';
+import { changesFor, latestChecks } from '../src/account-monitor';
 import { MonitorSettings } from '../web/monitor-settings';
 import { resolveProvider } from '../web/provider-picker';
 
@@ -80,6 +82,47 @@ test('account status scopes counts, trends, verdicts and missing models to one p
   expect(html.indexOf('Demo B')).toBeLessThan(html.indexOf('Demo A'));
   job.results[1].verdict!.override = { status: 'normal', updatedAt: new Date().toISOString() };
   expect(render()).toContain('正常 · 2');
+});
+
+test('quick actions respect overrides, retain a valid result after cancel and display recoveries', () => {
+  const a = demoHistory();
+  addAccountVerdicts(a);
+  const b = structuredClone(a);
+  b.id = 'next';
+  b.createdAt = new Date().toISOString();
+  const render = () =>
+    renderToStaticMarkup(
+      <AccountVerdicts
+        provider="anthropic"
+        accounts={demoAccounts}
+        jobs={[b, a]}
+        onProviderChange={() => {}}
+        monitoredModels={[]}
+        availableModels={demoModels}
+        locale="zh-Hans"
+        onChange={async () => {}}
+        renderDetails={() => null}
+        onTest={() => {}}
+      />,
+    );
+  expect(render()).toContain('连续异常');
+  expect(render()).toContain('复测异常 · 1');
+  expect(render()).toContain('row-test');
+  b.results[1].verdict!.override = { status: 'normal', updatedAt: b.createdAt };
+  expect(render()).toContain('复测异常 · 0');
+  b.state = 'cancelled';
+  expect(render()).toContain('复测异常 · 1');
+  expect(changesFor(b, latestChecks([a]))).toEqual([]);
+  b.state = 'completed';
+  b.results[1].verdict = a.results[0].verdict;
+  b.changes = changesFor(b, latestChecks([a]));
+  b.alert = 'unread';
+  expect(b.changes).toHaveLength(1);
+  const html = renderToStaticMarkup(
+    <AlertCenter jobs={[b]} locale="zh-Hans" onRead={async () => {}} />,
+  );
+  expect(html).toContain('已恢复正常');
+  expect(html).not.toContain('Demo A');
 });
 
 test('automatic tests default to Codex without selecting a model or changing an existing plan', () => {

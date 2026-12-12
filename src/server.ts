@@ -10,6 +10,7 @@ import {
 import { options, type Options } from './config';
 import { Gateway, accountHeader } from './gateway';
 import { Store } from './store';
+import { LocalData } from './local-data';
 import { boundedText, BodyTooLargeError } from './http';
 import { normalizeChatStream } from './sse';
 import { requestHeaders } from './request-headers';
@@ -26,7 +27,7 @@ import { createJob, runJob } from './detector';
 import { addAccountVerdicts, MANUAL_VERDICTS } from './verdict';
 import { presetInput, Presets } from './presets';
 import { readPolicy, reserveRound, nextRound, permittedTime } from './monitor-policy';
-import { monitorTargets } from './account-monitor';
+import { monitorTargets, latestChecks, changesFor, pairKey, issue } from './account-monitor';
 import { ACCOUNT_MONITOR_ID, MAX_TARGETS } from './types';
 import { demoModels, demoAccounts, demoHistory, demoAnalysis } from './demo';
 import type {
@@ -71,6 +72,7 @@ type SampleTicket = {
 
 export async function startServer(input: Options = {}) {
   const opt = options(input);
+  const local = new LocalData(opt.dataDir, !!opt.demo);
   const gateway = new Gateway(opt.gateway, opt.apiKey);
   const store = new Store(join(opt.dataDir, opt.demo ? 'demo-jobs' : 'jobs'));
   const presets = new Presets(join(opt.dataDir, opt.demo ? 'demo-presets.json' : 'presets.json'));
@@ -98,7 +100,8 @@ export async function startServer(input: Options = {}) {
   let monitorRunning = false;
   let scheduleTimer: ReturnType<typeof setTimeout> | undefined;
   let scheduleAttempt: Promise<void> | undefined;
-  const busy = () => active.size > 0 || creatingJob || clearingHistory;
+  let managingData = false;
+  const busy = () => active.size > 0 || creatingJob || clearingHistory || managingData;
   let modelCount: number | undefined;
   const emit = (job: Job) => {
     for (const fn of listeners.get(job.id) || []) fn(job);
@@ -549,13 +552,29 @@ export async function startServer(input: Options = {}) {
           r.analysis = null;
         }
       addAccountVerdicts(job);
+      const prior = store.list().filter((j) => j.id !== job.id);
+      job.changes = changesFor(job, latestChecks(prior));
+      const scheduled = job.preset?.id === ACCOUNT_MONITOR_ID;
+      // The first scheduled round also reports existing issues seen only in manual history.
+      if (scheduled && job.state === 'completed') {
+        const monitored = latestChecks(prior.filter((j) => j.preset?.id === ACCOUNT_MONITOR_ID));
+        for (const r of job.results) {
+          const to = r.verdict?.automatic;
+          if (
+            to &&
+            issue(to) &&
+            !monitored.has(pairKey(r.target)) &&
+            !job.changes.some((c) => c.resultId === r.id)
+          )
+            job.changes.push({ resultId: r.id, to });
+        }
+      }
       if (
-        job.preset?.id === ACCOUNT_MONITOR_ID &&
         presets.get(ACCOUNT_MONITOR_ID)?.policy?.alerts !== false &&
-        (job.state === 'failed' ||
-          job.results.some(
-            (r) => r.verdict?.automatic === 'degraded' || r.verdict?.automatic === 'failed',
-          ))
+        (job.changes.length ||
+          (scheduled &&
+            job.state === 'failed' &&
+            !job.results.some((r) => issue(r.verdict?.automatic))))
       )
         job.alert = 'unread';
       // Publish completion after releasing the run, and queue its final write
@@ -630,10 +649,17 @@ export async function startServer(input: Options = {}) {
     return job;
   }
 
-  async function runMonitor(preset: Preset) {
+  async function runMonitor(preset: Preset, retry?: Set<string>) {
     const cat = await catalog();
     if (catalogError) throw new RequestError(catalogError, 503);
-    const targets = monitorTargets(preset.monitorModels ?? [], cat.models, cat.accounts);
+    const targets = monitorTargets(
+      preset.monitorModels ?? [],
+      cat.models,
+      cat.accounts,
+      preset.policy?.excluded,
+    ).filter((t) => !retry || retry.has(pairKey(t)));
+    if (retry && !targets.length) return [];
+    const flagged: NonNullable<Preset['recheck']>['targets'] = [];
     if (!targets.length)
       throw new RequestError('No accounts have an available monitored model.', 409);
     const batches = Math.ceil(targets.length / MAX_TARGETS);
@@ -656,8 +682,13 @@ export async function startServer(input: Options = {}) {
         deadlineSeconds: Math.min(900, Math.max(preset.config.deadlineSeconds, 75 * waves)),
       };
       const job = await queueJob(config, {}, preset, true, cat, recycle);
-      if (!job || job.state === 'cancelled') break;
+      if (!job || job.state === 'cancelled') return [];
+      if (!retry && preset.policy?.recheck)
+        for (const r of job.results)
+          if (job.changes?.some((c) => c.resultId === r.id && c.to === 'degraded'))
+            flagged.push({ ...r.target, resultId: r.id });
     }
+    return flagged;
   }
 
   function armSchedule(minDelay = 0) {
@@ -683,7 +714,7 @@ export async function startServer(input: Options = {}) {
             armSchedule(1000);
           });
       },
-      Math.max(minDelay, next.nextRunAt - Date.now()),
+      Math.max(minDelay, Math.min(next.nextRunAt, next.recheck?.at ?? Infinity) - Date.now()),
     );
     scheduleTimer.unref();
   }
@@ -691,17 +722,45 @@ export async function startServer(input: Options = {}) {
   async function runDueMonitor() {
     const next = presets.next();
     const now = Date.now();
-    if (!next || next.nextRunAt > now) return;
+    if (!next || Math.min(next.nextRunAt, next.recheck?.at ?? Infinity) > now) return;
+    let retry: Set<string> | undefined;
+    if (next.nextRunAt > now && next.recheck) {
+      const recent = latestChecks(store.list());
+      retry = new Set(
+        next.recheck.targets
+          .filter((target) => {
+            const last = recent.get(pairKey(target));
+            return (
+              last?.id === target.resultId &&
+              last.verdict?.automatic === 'degraded' &&
+              !last.verdict.override
+            );
+          })
+          .map(pairKey),
+      );
+      if (!retry.size || !next.policy?.recheck || permittedTime(next, now) > now) {
+        await presets.update(next.id, (current) =>
+          current === next ? { ...next, recheck: undefined } : current,
+        );
+        return;
+      }
+    }
     // Persist the next due time before dispatch so a restart cannot repeat this slot.
     const deferred = permittedTime(next, now) > now;
-    const claimed = reserveRound(next, now);
+    const claimed = reserveRound({ ...next, recheck: undefined }, now);
+    if (retry) claimed.nextRunAt = permittedTime(claimed, next.nextRunAt);
     const result = await presets.update(next.id, (current) =>
       current === next ? claimed : current,
     );
     if (deferred || result !== claimed || presets.get(next.id) !== claimed || closed) return;
     monitorRunning = true;
     try {
-      await runMonitor(claimed);
+      const targets = await runMonitor(claimed, retry);
+      const at = Date.now() + 300000;
+      if (!closed && targets.length && at < claimed.nextRunAt && permittedTime(claimed, at) === at)
+        await presets.update(claimed.id, (current) =>
+          current === claimed ? { ...claimed, recheck: { at, targets } } : current,
+        );
     } catch (error) {
       if (!closed)
         await presets.update(claimed.id, (current) =>
@@ -741,7 +800,8 @@ export async function startServer(input: Options = {}) {
         ids.some((id) => typeof id !== 'string' || !cat.models.some((model) => model.id === id))
       )
         throw new RequestError('Select available models for account monitoring.', 400);
-      const targets = monitorTargets(ids, cat.models, cat.accounts);
+      const policy = readPolicy(body.policy ?? presets.get(ACCOUNT_MONITOR_ID)?.policy);
+      const targets = monitorTargets(ids, cat.models, cat.accounts, policy.excluded);
       if (!targets.length)
         throw new RequestError('Select a model from a provider with an account.', 400);
       const draft = presetInput({
@@ -763,9 +823,10 @@ export async function startServer(input: Options = {}) {
           throw new RequestError('Wait for the current round before editing.', 409);
         const updated: Preset = {
           ...draft,
+          savedAt: Date.now(),
           id: ACCOUNT_MONITOR_ID,
           monitorModels: ids,
-          policy: readPolicy(body.policy ?? current?.policy),
+          policy,
           usage: current?.usage,
           lastAttemptAt: current?.lastAttemptAt,
           nextRunAt: null,
@@ -788,6 +849,7 @@ export async function startServer(input: Options = {}) {
       if (action === 'resume' && current.nextRunAt !== null) return current;
       return {
         ...current,
+        recheck: undefined,
         nextRunAt: action === 'pause' ? null : permittedTime(current, Date.now()),
         error: undefined,
       };
@@ -839,6 +901,7 @@ export async function startServer(input: Options = {}) {
               const cat = await catalog();
               response = json({
                 version: VERSION,
+                monitorDraft: await local.draft(presets.get(ACCOUNT_MONITOR_ID)?.savedAt ?? 0),
                 demo: opt.demo,
                 ...cat,
                 jobs: store.list(),
@@ -869,7 +932,27 @@ export async function startServer(input: Options = {}) {
                   ? {}
                   : { jobs: store.list() }),
               });
+            } else if (path === '/api/monitor-draft' && req.method === 'POST') {
+              await local.saveDraft(JSON.parse(await boundedText(req, 16384)));
+              response = json({ ok: true });
+            } else if (
+              (path === '/api/backup' || path === '/api/restore') &&
+              req.method === 'POST'
+            ) {
+              if (busy()) throw new RequestError('Wait for the current operation.', 409);
+              managingData = true;
+              try {
+                if (path === '/api/backup') response = json(await local.backup(store, presets));
+                else {
+                  response = json(await local.restore(store, presets));
+                  armSchedule();
+                }
+              } finally {
+                managingData = false;
+                historyRevision++;
+              }
             } else if (path === '/api/monitor' && req.method === 'POST') {
+              if (managingData) throw new RequestError('Wait for the current operation.', 409);
               const monitor = await changeMonitor(JSON.parse(await boundedText(req, 16384)));
               armSchedule();
               response = json(monitor);
@@ -883,6 +966,10 @@ export async function startServer(input: Options = {}) {
               clearingHistory = true;
               try {
                 await store.clear();
+                await presets.update(ACCOUNT_MONITOR_ID, (p) =>
+                  p?.recheck ? { ...p, recheck: undefined } : p,
+                );
+                armSchedule();
                 response = json({ ok: true });
               } finally {
                 historyRevision++;
@@ -930,6 +1017,7 @@ export async function startServer(input: Options = {}) {
               req.method === 'POST'
             ) {
               const [, , , jobId, , resultId] = path.split('/');
+              if (managingData) throw new RequestError('Wait for the current operation.', 409);
               const input = JSON.parse(await boundedText(req, 1024)) as {
                 status?: ManualVerdict | null;
               } | null;
@@ -967,6 +1055,8 @@ export async function startServer(input: Options = {}) {
               const m = path.match(/^\/api\/jobs\/([\w-]+)(?:\/(cancel|events|export|ack))?$/);
               const job = m ? store.jobs.get(m[1]) : undefined;
               if (!job) return json({ error: 'Job not found' }, 404, cors);
+              if (managingData && req.method !== 'GET')
+                throw new RequestError('Wait for the current operation.', 409);
               if (m![2] === 'ack' && req.method === 'POST') {
                 const updated = await store.update(job.id, (current) =>
                   current.alert === 'unread' ? { ...current, alert: 'read' } : current,

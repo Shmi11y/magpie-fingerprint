@@ -218,7 +218,7 @@ const stateLabel = (t: Text, state: string) =>
   })[state] || state;
 const localize = (t: Text, hans: string, hant: string, english: string) =>
   t.locale === 'en' ? english : t.locale === 'zh-Hant' ? hant : hans;
-const sections = ['detect', 'manual', 'accounts', 'history', 'about'] as const;
+const sections = ['accounts', 'detect', 'manual', 'history', 'about'] as const;
 
 function App() {
   const [lang, setLang] = useState<Locale>(() => {
@@ -243,7 +243,9 @@ function App() {
   });
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [error, setError] = useState('');
-  const [section, setSection] = useState<(typeof sections)[number]>('detect');
+  const [section, setSection] = useState<(typeof sections)[number]>('accounts');
+  const stopQueue = useRef(false);
+  const [batchProgress, setBatchProgress] = useState('');
   const [statusProvider, setStatusProvider] = useState('');
   const [job, setJob] = useState<Job | null>(null);
   const [history, setHistory] = useState<Job[]>([]);
@@ -545,7 +547,62 @@ function App() {
       setStarting(false);
     }
   };
+  const activeJob = history.find((j) => !terminal(j.state));
+  const quickBusy =
+    starting || !!activeJob || monitorRunning || clearingHistory || !boot?.gateway.reachable;
+  const quickTest = async (targets: Target[]) => {
+    if (quickBusy || !targets.length) return;
+    setStarting(true);
+    setError('');
+    stopQueue.current = false;
+    const count = Math.ceil(targets.length / MAX_TARGETS);
+    try {
+      if (history.length + count > 200)
+        throw new Error(
+          localize(
+            t,
+            '历史记录空间不足，请先备份并清理。',
+            '歷史記錄空間不足，請先備份並清理。',
+            'Back up and clear some history first.',
+          ),
+        );
+      for (let i = 0; i < count && !stopQueue.current && pageMounted.current; i++) {
+        const batch = targets.slice(i * MAX_TARGETS, (i + 1) * MAX_TARGETS);
+        if (count > 1)
+          setBatchProgress(localize(t, '批次', '批次', 'Batch') + ' ' + (i + 1) + '/' + count);
+        const config: RunConfig = {
+          targets: batch,
+          api: 'auto',
+          serviceTier: 'default',
+          effort: '',
+          strict: false,
+          targetParallel: 2,
+          sampleParallel: 3,
+          deadlineSeconds: Math.min(900, Math.max(300, Math.ceil(batch.length / 2) * 75)),
+        };
+        updatesEpoch.current++;
+        let j = await api<Job>('api/jobs', { method: 'POST', body: JSON.stringify(config) });
+        updatesEpoch.current++;
+        setJob(j);
+        setHistory((h) => [j, ...h.filter((x) => x.id !== j.id)]);
+        if (i + 1 < count) {
+          while (!terminal(j.state) && !stopQueue.current && pageMounted.current) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            j = await api<Job>('api/jobs/' + j.id);
+          }
+          if (j.state !== 'completed') break;
+        }
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setStarting(false);
+      setBatchProgress('');
+      setScheduleRefresh((v) => v + 1);
+    }
+  };
   const cancel = async (id: string) => {
+    stopQueue.current = true;
     try {
       const x = await api<Job>(`api/jobs/${id}/cancel`, { method: 'POST' });
       setJob((current) => (current?.id === id ? x : current));
@@ -813,6 +870,15 @@ function App() {
           <div hidden={section !== 'detect'}>
             <div className="monitor-workspace">
               <MonitorSettings
+                key={monitor?.savedAt ?? 0}
+                initialDraft={boot.monitorDraft}
+                onDraft={(draft) =>
+                  api<void>('api/monitor-draft', {
+                    method: 'POST',
+                    body: JSON.stringify(draft),
+                    keepalive: true,
+                  })
+                }
                 accounts={boot.accounts}
                 models={boot.models}
                 monitor={monitor}
@@ -841,6 +907,7 @@ function App() {
         )}
         {section === 'history' ? (
           <History
+            onRestore={load}
             history={history}
             t={t}
             onCancel={cancel}
@@ -854,20 +921,38 @@ function App() {
           <About t={t} version={boot?.version ?? buildVersion} />
         ) : section === 'accounts' ? (
           boot && (
-            <AccountVerdicts
-              key={statusProvider}
-              provider={statusProvider}
-              onProviderChange={setStatusProvider}
-              availableModels={boot.models}
-              jobs={history}
-              accounts={boot.accounts}
-              monitoredModels={monitor?.monitorModels ?? []}
-              locale={t.locale}
-              onChange={changeVerdict}
-              renderDetails={(result, demo, close) => (
-                <ResultRow r={result} demo={demo} t={t} expanded toggle={close} />
+            <>
+              {activeJob && (
+                <div className="lab-flex quick-progress" role="status">
+                  <span>
+                    {batchProgress} {t.running} ·{' '}
+                    {activeJob.results.filter((r) => terminal(r.state)).length} /{' '}
+                    {activeJob.results.length} ·{' '}
+                    {activeJob.results.find((r) => r.state === 'running')?.target.accountName}
+                  </span>
+                  <button className="secondary-button" onClick={() => void cancel(activeJob.id)}>
+                    {localize(t, '停止检测', '停止檢測', 'Stop')}
+                  </button>
+                </div>
               )}
-            />
+              <AccountVerdicts
+                key={statusProvider}
+                busy={quickBusy}
+                onTest={quickTest}
+                policy={monitor?.policy}
+                provider={statusProvider}
+                onProviderChange={setStatusProvider}
+                availableModels={boot.models}
+                jobs={history}
+                accounts={boot.accounts}
+                monitoredModels={monitor?.monitorModels ?? []}
+                locale={t.locale}
+                onChange={changeVerdict}
+                renderDetails={(result, demo, close) => (
+                  <ResultRow r={result} demo={demo} t={t} expanded toggle={close} />
+                )}
+              />
+            </>
           )
         ) : section === 'manual' ? (
           <div className="manual-workspace">
@@ -1748,6 +1833,7 @@ function ResultRow({
   );
 }
 function History({
+  onRestore,
   history,
   t,
   onCancel,
@@ -1763,10 +1849,41 @@ function History({
   onDownload: (id: string) => void;
   onDelete: (id: string) => void;
   onClear: () => void;
+  onRestore: () => Promise<void>;
   clearingHistory: boolean;
   onVerdict: (jobId: string, resultId: string, status: ManualVerdict | null) => Promise<void>;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [pending, setPending] = useState<'backup' | 'restore'>();
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const manage = async () => {
+    if (!pending || saving) return;
+    setSaving(true);
+    try {
+      const result = await api<{ count: number; at: number; paused?: boolean }>('api/' + pending, {
+        method: 'POST',
+      });
+      if (pending === 'restore') await onRestore();
+      setMessage(
+        (pending === 'backup'
+          ? localize(t, '已备份', '已備份', 'Backed up')
+          : localize(t, '已补回', '已補回', 'Restored')) +
+          ' ' +
+          result.count +
+          ' · ' +
+          new Date(result.at).toLocaleString(t.locale) +
+          (result.paused
+            ? localize(t, ' · 计划已暂停', ' · 計畫已暫停', ' · Schedule paused')
+            : ''),
+      );
+    } catch (e) {
+      setMessage(String(e));
+    } finally {
+      setPending(undefined);
+      setSaving(false);
+    }
+  };
   const [expanded, setExpanded] = useState<string | null>(null);
   return (
     <div className="history-page">
@@ -1796,6 +1913,53 @@ function History({
           {localize(t, '清空记录', '清空紀錄', 'Clear history')}
         </button>
       </div>
+      <details className="local-backup">
+        <summary>
+          {localize(t, '本地备份与恢复', '本機備份與還原', 'Local backup & restore')}
+        </summary>
+        <p className="muted-line">
+          {localize(
+            t,
+            '备份含账号信息、检测记录、人工标记和已保存计划。新备份会覆盖上一份，清空记录不删除备份。恢复时只补回缺失的记录，备份中的计划将替换当前计划并暂停。',
+            '備份含帳號資訊、檢測紀錄、人工標記和已儲存計畫。新備份會覆蓋上一份，清空紀錄不刪除備份。還原時只補回缺失的紀錄，備份中的計畫將取代目前計畫並暫停。',
+            'Includes account details, history, labels and saved schedule. Replaces the previous backup. Clearing history keeps this copy. Restore adds missing records and replaces the schedule with a paused copy if present.',
+          )}
+        </p>
+        <div className="monitor-actions">
+          {pending ? (
+            <>
+              <button
+                className="secondary-button"
+                disabled={saving}
+                onClick={() => setPending(undefined)}
+              >
+                {localize(t, '取消', '取消', 'Cancel')}
+              </button>
+              <button
+                className="primary-button"
+                disabled={saving || clearingHistory || history.some((j) => !terminal(j.state))}
+                onClick={manage}
+              >
+                {pending === 'backup'
+                  ? localize(t, '确认备份', '確認備份', 'Confirm backup')
+                  : localize(t, '确认恢复', '確認還原', 'Confirm restore')}
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="secondary-button" onClick={() => setPending('backup')}>
+                {localize(t, '备份到本机', '備份到本機', 'Back up locally')}
+              </button>
+              <button className="secondary-button" onClick={() => setPending('restore')}>
+                {localize(t, '恢复上次备份', '還原上次備份', 'Restore last backup')}
+              </button>
+            </>
+          )}
+          <span role="status" className="lab-meta">
+            {message}
+          </span>
+        </div>
+      </details>
       <div className="list history-list">
         {history.length ? (
           history.map((j) => (

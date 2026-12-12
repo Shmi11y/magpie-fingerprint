@@ -14,10 +14,10 @@ export function seriesByAccount(jobs: Job[], provider?: string) {
   const groups = new Map<string, Map<string, Point[]>>();
   if (provider === '') return groups;
   for (const job of [...jobs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
-    if (job.state === 'running' || job.state === 'queued') continue;
+    if (['running', 'queued', 'cancelled', 'interrupted'].includes(job.state)) continue;
     for (const result of job.results) {
       const { model, account } = result.target;
-      if (!account || !result.verdict) continue;
+      if (!account || !result.verdict || result.state === 'cancelled') continue;
       const source = model.split('/')[0];
       if (provider && source !== provider) continue;
       const key = JSON.stringify([source, account]);
@@ -245,7 +245,13 @@ export function AlertCenter({
 }) {
   const tr = lang(locale);
   const alerts = jobs.filter((j) => j.alert === 'unread');
-  const label = tr('异常提醒', '異常提醒', 'Alerts');
+  const label = tr('状态变化', '狀態變化', 'Status changes');
+  const names = {
+    normal: tr('正常', '正常', 'Normal'),
+    pending: tr('待确认', '待確認', 'Inconclusive'),
+    degraded: tr('疑似降智', '疑似降智', 'Suspected degradation'),
+    failed: tr('检测失败', '檢測失敗', 'Failed'),
+  };
   if (!alerts.length) return null;
   return (
     <details className="lab-alerts" open>
@@ -260,17 +266,27 @@ export function AlertCenter({
             <div>
               <strong>{new Date(j.finishedAt || j.createdAt).toLocaleString(locale)}</strong>
               {j.results
-                .filter((r) => ['degraded', 'failed'].includes(r.verdict?.automatic ?? ''))
-                .map((r) => (
-                  <p key={r.id}>
-                    <WarningCircle size={14} /> {r.target.accountName || r.target.account} ·{' '}
-                    {r.target.model} ·{' '}
-                    {r.verdict?.automatic === 'failed'
-                      ? tr('检测失败', '檢測失敗', 'Failed')
-                      : tr('疑似降智', '疑似降智', 'Suspected degradation')}
-                    {r.verdict?.override && tr('（已人工改判）', '（已人工改判）', ' (overridden)')}
-                  </p>
-                ))}
+                .filter((r) =>
+                  j.changes
+                    ? j.changes.some((c) => c.resultId === r.id)
+                    : ['degraded', 'failed'].includes(r.verdict?.automatic ?? ''),
+                )
+                .map((r) => {
+                  const change = j.changes?.find((c) => c.resultId === r.id);
+                  const recovered = change?.to === 'normal';
+                  return (
+                    <p key={r.id} className={recovered ? 'recovered' : ''}>
+                      {!recovered && <WarningCircle size={14} />}{' '}
+                      {r.target.accountName || r.target.account} · {r.target.model} ·{' '}
+                      {change?.from && names[change.from] + ' → '}
+                      {recovered
+                        ? tr('已恢复正常', '已恢復正常', 'Recovered')
+                        : names[change?.to ?? r.verdict!.automatic]}
+                      {r.verdict?.override &&
+                        tr('（已人工改判）', '（已人工改判）', ' (overridden)')}
+                    </p>
+                  );
+                })}
               {j.error && <p>{j.error}</p>}
             </div>
             <button type="button" className="secondary-button" onClick={() => void onRead(j.id)}>

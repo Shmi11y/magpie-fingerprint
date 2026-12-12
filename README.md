@@ -43,7 +43,9 @@ Each round includes new cached accounts for configured providers. Select models 
 
 The monitor supports overnight windows in local time, up to 50% additional random delay and a daily cap. Equal times allow the entire day. Zero means unlimited. Each round counts once before dispatch, including Run now, failed or cancelled rounds, even across multiple batches. The count survives pauses, edits, history clearing and restarts. Manual tests are independent of these limits.
 
-If enabled, failed checks and suspected degradation in monitor batches generate in-app alerts. Unread alerts persist with history, even while the page is closed. Deleting a batch also deletes its alert. Notifications do not leave the plugin.
+Model selections, intervals and limits persist as a local draft until you save. You can exclude accounts from automatic tests and set a result lifetime in hours. Zero disables expiry. Optional rechecks are off by default. An automatic round can recheck newly suspected pairs once after five minutes, within the daily cap and time window. An earlier regular run takes precedence.
+
+In-app alerts report new failures, suspected degradation and recovery per account and model. The first monitored run also reports existing issues. Unread alerts persist with history. Repeated anomalies are indicators, not proof of a model change.
 
 ## Manual test
 
@@ -51,9 +53,13 @@ Open **Manual test** below **Automatic tests**. The provider menu in Magpie open
 
 ## History
 
+Local backup keeps one snapshot of your saved schedule and detection history, including account identifiers and manual labels. Clearing history leaves this snapshot intact. Restore adds only missing records and replaces the schedule with a paused copy if present. It preserves the daily round count.
+
 Configure recurring tests in **Automatic tests**. Legacy custom schedules remain on disk and no longer run. Once the active batch finishes, **Clear history** removes all records and keeps monitor settings. Temporary custom headers apply to manual runs only.
 
 ## Account status
+
+This is the default landing page. Retest the displayed account and model directly, or expand the row to choose another monitored model. Retest issues covers only suspected and failed pairs in the current filtered list. Keep the page open for successive batches of 24. Quick tests use default options and consume model quota independently of the automatic schedule.
 
 **Account status** opens with a compact list of Codex accounts and status counts when a Codex account is available. Otherwise, choose a provider first. Changing the provider on this page leaves your automatic tests unchanged. Suspected degradation and failures appear first.
 

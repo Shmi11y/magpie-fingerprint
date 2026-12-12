@@ -6,6 +6,9 @@ export interface MonitorPolicy {
   start: string;
   end: string;
   alerts: boolean;
+  recheck?: boolean;
+  maxAgeHours?: number;
+  excluded?: string[];
 }
 
 export const defaults: MonitorPolicy = {
@@ -14,12 +17,18 @@ export const defaults: MonitorPolicy = {
   start: '00:00',
   end: '00:00',
   alerts: true,
+  recheck: false,
+  maxAgeHours: 0,
+  excluded: [],
 };
 export function readPolicy(input: unknown): MonitorPolicy {
   if (input === undefined) return { ...defaults };
   if (!input || typeof input !== 'object' || Array.isArray(input))
     throw new Error('Invalid schedule');
-  const { dailyLimit, jitter, start, end, alerts } = { ...defaults, ...input };
+  const { dailyLimit, jitter, start, end, alerts, recheck, maxAgeHours, excluded } = {
+    ...defaults,
+    ...input,
+  };
   const clock = (s: unknown) => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
   if (
     !Number.isInteger(dailyLimit) ||
@@ -30,10 +39,26 @@ export function readPolicy(input: unknown): MonitorPolicy {
     jitter > 50 ||
     !clock(start) ||
     !clock(end) ||
-    typeof alerts !== 'boolean'
+    typeof alerts !== 'boolean' ||
+    typeof recheck !== 'boolean' ||
+    typeof maxAgeHours !== 'number' ||
+    !Number.isInteger(maxAgeHours) ||
+    maxAgeHours < 0 ||
+    maxAgeHours > 8760 ||
+    !Array.isArray(excluded) ||
+    excluded.some((key) => typeof key !== 'string')
   )
     throw new Error('Invalid monitoring limits or time window');
-  return { dailyLimit, jitter, start, end, alerts };
+  return {
+    dailyLimit,
+    jitter,
+    start,
+    end,
+    alerts,
+    recheck,
+    maxAgeHours,
+    excluded: [...new Set(excluded)],
+  };
 }
 
 export function localDay(ms: number) {

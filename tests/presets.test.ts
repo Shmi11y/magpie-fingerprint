@@ -6,7 +6,7 @@ import { startServer } from '../src/server';
 import type { Preset, Updates } from '../src/types';
 
 import { ACCOUNT_MONITOR_ID } from '../src/types';
-import { monitorTargets } from '../src/account-monitor';
+import { monitorTargets, accountKey } from '../src/account-monitor';
 import { demoAccounts, demoModels, demoHistory } from '../src/demo';
 
 async function openDemo(dir: string, uiDir: string) {
@@ -22,6 +22,92 @@ async function openDemo(dir: string, uiDir: string) {
     });
   return { service, api };
 }
+
+test('draft stays inactive; recheck survives restart, consumes one slot, skips excluded accounts and does not loop', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fp-recheck-'));
+  const uiDir = join(dir, 'ui');
+  await mkdir(uiDir);
+  await writeFile(join(uiDir, 'index.html'), '<head></head>');
+  let { service, api } = await openDemo(dir, uiDir);
+  const file = join(dir, 'demo-presets.json');
+  const state = async () =>
+    (await (await api('bootstrap')).json()) as import('../src/types').Bootstrap;
+  const completed = async (n: number) => {
+    for (let i = 0; i < 200; i++) {
+      const s = await state();
+      if (
+        !s.monitorRunning &&
+        s.jobs.length === n &&
+        !s.jobs.some((j) => ['queued', 'running'].includes(j.state))
+      )
+        return s;
+      await Bun.sleep(25);
+    }
+    throw new Error('Missing completed check');
+  };
+  try {
+    const ids = [demoModels[0].id];
+    const policy = {
+      recheck: true,
+      excluded: [accountKey(demoAccounts[0])],
+      dailyLimit: 3,
+      maxAgeHours: 24,
+    };
+    expect((await api('monitor-draft', 'POST', { base: 0, ids, minutes: '60', policy })).ok).toBe(
+      true,
+    );
+    expect(
+      (
+        await api('monitor-draft', 'POST', {
+          base: 0,
+          ids,
+          minutes: '5',
+          policy: { excluded: [3] },
+        })
+      ).status,
+    ).toBe(400);
+    await service.close();
+    ({ service, api } = await openDemo(dir, uiDir));
+    expect((await state()).monitorDraft?.ids).toEqual(ids);
+    expect((await state()).presets).toEqual([]);
+    expect(
+      (await api('monitor', 'POST', { action: 'save', models: ids, intervalMinutes: 60, policy }))
+        .ok,
+    ).toBe(true);
+    const s = await completed(2);
+    expect(s.monitorDraft).toBeUndefined();
+    const plan = s.presets[0];
+    expect(s.jobs[0].results.map((r) => r.target.account)).toEqual(['demo-b']);
+    expect(plan.recheck?.at).toBeGreaterThan(Date.now() + 290000);
+    expect(plan.recheck?.targets.map((t) => t.account)).toEqual(['demo-b']);
+    expect((await api('backup', 'POST')).ok).toBe(true);
+    await service.close();
+    plan.recheck!.at = Date.now() - 500;
+    await writeFile(file, JSON.stringify([plan]));
+    ({ service, api } = await openDemo(dir, uiDir));
+    const second = await completed(3);
+    expect(second.jobs[0].results.map((r) => r.target.account)).toEqual(['demo-b']);
+    expect(second.jobs[0].alert).toBeUndefined();
+    expect(second.presets[0].usage?.rounds).toBe(2);
+    expect(second.presets[0].nextRunAt).toBe(plan.nextRunAt);
+    expect(second.presets[0].recheck).toBeUndefined();
+    expect((await api('jobs', 'POST', second.jobs[0].config)).ok).toBe(true);
+    const recovered = await completed(4);
+    expect(recovered.jobs[0].changes?.[0]).toMatchObject({ from: 'degraded', to: 'normal' });
+    expect(recovered.jobs[0].alert).toBe('unread');
+    expect((await api('jobs', 'DELETE')).ok).toBe(true);
+    expect((await api('restore', 'POST')).ok).toBe(true);
+    const restored = await state();
+    expect(restored.jobs).toHaveLength(2);
+    expect(restored.presets[0].nextRunAt).toBeNull();
+    expect(restored.presets[0].usage?.rounds).toBe(2);
+    expect(restored.presets[0].recheck).toBeUndefined();
+    expect(await (await api('restore', 'POST')).json()).toMatchObject({ count: 0 });
+  } finally {
+    await service.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 15000);
 
 test('legacy custom schedules remain on disk but cannot run or be edited', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'fp-legacy-'));
