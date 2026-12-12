@@ -35,9 +35,15 @@ Open **Fingerprint** in the sidebar, or choose **Fingerprint** from a provider's
 
 ## Account monitoring
 
+The dashboard and sampling views draw on [Magpie Fingerprint Lab](https://github.com/2010384626/Magpie-Fingerprint-Lab). Filter provider groups by account, model or status. Each model shows the last 24 verdicts. Open **Trend & details** for 24 hours, 7 days, 30 days or all history. Bar heights encode target probabilities and colors reflect verdicts including manual overrides. Click a bar to inspect the run. The hourly chart counts suspected degradation. Sample histograms use the largest number observed so far in each reply and do not affect scoring.
+
 Select models by provider, review the account and request counts, set an interval and click **Save and start first round**. Each account and model pair uses three requests. The service queues batches of up to 24 pairs and continues while the page is closed. An overdue monitor runs once on service restart.
 
 Each round includes new cached accounts for configured providers. Select models for new providers. The dashboard flags unavailable models, prioritizes suspected degradation and failures, and offers details and manual verdicts. Pausing stops subsequent batches. Cancel the current batch separately. At 200 batches only the oldest automatic monitoring records rotate. If other history fills the available space, clear some manually.
+
+The monitor supports overnight windows in local time, up to 50% additional random delay and a daily cap. Equal times allow the entire day. Zero means unlimited. Each round counts once before dispatch, including Run now, failed or cancelled rounds, even across multiple batches. The count survives pauses, edits, history clearing and restarts. Separate custom schedules and manual tests are independent.
+
+If enabled, failed checks and suspected degradation in monitor batches generate in-app alerts. Unread alerts persist with history, even while the page is closed. Deleting a batch also deletes its alert. Notifications do not leave the plugin.
 
 For a one-off test, expand **Manual fingerprint test**. Choose a provider and account above the model list, then check the models to test. Switch accounts to add the same model again and review the pairs under Detection targets. Choose Automatic routing to use the gateway's default route. Each selected pair sends three requests and uses the corresponding quota.
 

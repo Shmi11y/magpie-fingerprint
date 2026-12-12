@@ -2,6 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { homepage, version as buildVersion } from '../package.json';
 import {
+  SquaresFour,
+  Fingerprint,
+  Clock,
+  Info,
   ArrowClockwise,
   ArrowSquareOut,
   CaretDown,
@@ -54,6 +58,8 @@ import { AccountVerdicts, VerdictBadge, VerdictEditor, VerdictEvidence } from '.
 import { localeFor, type Locale } from './locale';
 import './vendor/magpie-ui.css';
 import './style.css';
+import './lab.css';
+import { SamplePlot, AlertCenter } from './telemetry';
 
 declare global {
   interface Window {
@@ -312,6 +318,7 @@ function App() {
   } as any);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [monitorRunning, setMonitorRunning] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
@@ -460,12 +467,12 @@ function App() {
         if (!controller.signal.aborted) timer = window.setTimeout(refresh, 4000);
       }
     };
-    timer = window.setTimeout(refresh, 4000);
+    timer = window.setTimeout(refresh, scheduleRefresh ? 300 : 4000);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [scheduleRefresh]);
   useEffect(() => {
     if (!job || terminal(job.state)) return;
     const controller = new AbortController();
@@ -650,6 +657,19 @@ function App() {
       updatesEpoch.current++;
     }
   };
+  const markRead = async (id: string) => {
+    updatesEpoch.current++;
+    try {
+      await api('api/jobs/' + id + '/ack', { method: 'POST' });
+      setHistory((current) =>
+        current.map((item) => (item.id === id ? { ...item, alert: 'read' } : item)),
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      updatesEpoch.current++;
+    }
+  };
   const clearHistory = async () => {
     setClearingHistory(true);
     setError('');
@@ -710,6 +730,7 @@ function App() {
         body: JSON.stringify(action),
       });
       setPresets((current) => [...current.filter((p) => p.id !== item.id), item]);
+      setScheduleRefresh((v) => v + 1);
       return true;
     } catch (e) {
       setError(String(e));
@@ -731,14 +752,21 @@ function App() {
   };
   return (
     <div className={`app-shell ${embedded ? 'embedded' : 'standalone'}`}>
-      {!embedded && <h1 className="standalone-title">Fingerprint</h1>}
       <div className="page-tools">
+        <div className="lab-brand">
+          <Fingerprint size={26} weight="duotone" />
+          <div>
+            Fingerprint<small>v{boot?.version ?? buildVersion}</small>
+          </div>
+        </div>
         <nav
           className="segs"
           aria-label={localize(t, '指纹检测视图', '指紋檢測檢視', 'Fingerprint views')}
           role="tablist"
           onKeyDown={(e) => {
-            if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+            if (
+              ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)
+            ) {
               e.preventDefault();
               const index = sections.indexOf(section);
               const next =
@@ -747,7 +775,8 @@ function App() {
                   : e.key === 'End'
                     ? sections[sections.length - 1]
                     : sections[
-                        (index + (e.key === 'ArrowRight' ? 1 : sections.length - 1)) %
+                        (index +
+                          (['ArrowRight', 'ArrowDown'].includes(e.key) ? 1 : sections.length - 1)) %
                           sections.length
                       ];
               setSection(next);
@@ -764,7 +793,7 @@ function App() {
             tabIndex={section === 'detect' ? 0 : -1}
             onClick={() => setSection('detect')}
           >
-            {localize(t, '账号监测', '帳號監測', 'Account monitoring')}
+            <SquaresFour size={16} /> {localize(t, '账号监测', '帳號監測', 'Account monitoring')}
           </button>
           <button
             className={`opt ${section === 'history' ? 'on' : ''}`}
@@ -775,7 +804,7 @@ function App() {
             tabIndex={section === 'history' ? 0 : -1}
             onClick={() => setSection('history')}
           >
-            {t.history}
+            <ClockCounterClockwise size={16} /> {t.history}
             {history.length > 0 && <span className="tab-count">{history.length}</span>}
           </button>
           <button
@@ -787,9 +816,45 @@ function App() {
             tabIndex={section === 'about' ? 0 : -1}
             onClick={() => setSection('about')}
           >
-            {t.about}
+            <Info size={16} /> {t.about}
           </button>
         </nav>
+        <div className="lab-jumps">
+          <button
+            onClick={() => {
+              setSection('detect');
+              openManual();
+            }}
+          >
+            <Fingerprint size={16} />
+            {localize(t, '手动检测', '手動檢測', 'Manual test')}
+          </button>
+          <button
+            onClick={() => {
+              setSection('detect');
+              requestAnimationFrame(() => {
+                const panel = document.querySelector<HTMLDetailsElement>('.monitor-setup');
+                if (panel) {
+                  panel.open = true;
+                  panel.scrollIntoView({ block: 'start' });
+                }
+              });
+            }}
+          >
+            <Clock size={16} />
+            {localize(t, '定时设置', '定時設定', 'Schedule')}
+          </button>
+          <button
+            onClick={() => {
+              setSection('detect');
+              setPresetsOpen(true);
+              scrollPanel('custom-presets');
+            }}
+          >
+            <SlidersHorizontal size={16} />
+            {localize(t, '自定义预设', '自訂預設', 'Presets')}
+          </button>
+        </div>
         <div className="page-status">
           {boot?.demo ? (
             <span className="badge">{t.demo}</span>
@@ -853,6 +918,21 @@ function App() {
         role="tabpanel"
         aria-labelledby={`tab-${section}`}
       >
+        {section === 'detect' && (
+          <header className="lab-flex lab-heading">
+            <h1>{localize(t, '账号看板', '帳號看板', 'Account overview')}</h1>
+            <small>
+              {boot?.bank?.modelCount != null
+                ? localize(t, '参考库', '參考庫', 'Reference') +
+                  ' · ' +
+                  boot.bank.modelCount +
+                  ' ' +
+                  localize(t, '个模型', '個模型', 'models')
+                : ''}
+            </small>
+          </header>
+        )}
+        <AlertCenter jobs={history} locale={t.locale} onRead={markRead} />
         {error && (
           <div className="notice error" role="alert">
             <WarningCircle size={18} />
@@ -888,6 +968,18 @@ function App() {
                   locale={t.locale}
                   onAction={changeMonitor}
                 />
+                {job && job.preset?.id === ACCOUNT_MONITOR_ID && !terminal(job.state) && (
+                  <JobView
+                    key={job.id}
+                    job={job}
+                    t={t}
+                    expanded={expanded}
+                    setExpanded={setExpanded}
+                    onCancel={() => cancel(job.id)}
+                    onDownload={() => download(job.id)}
+                    onVerdict={(id, status) => changeVerdict(job.id, id, status)}
+                  />
+                )}
                 <AccountVerdicts
                   availableModels={boot.models}
                   jobs={history}
@@ -900,18 +992,6 @@ function App() {
                   )}
                 />
               </>
-            )}
-            {job && job.preset?.id === ACCOUNT_MONITOR_ID && !terminal(job.state) && (
-              <JobView
-                key={job.id}
-                job={job}
-                t={t}
-                expanded={expanded}
-                setExpanded={setExpanded}
-                onCancel={() => cancel(job.id)}
-                onDownload={() => download(job.id)}
-                onVerdict={(id, status) => changeVerdict(job.id, id, status)}
-              />
             )}
             <details
               className="monitor-extra"
@@ -1675,6 +1755,31 @@ function JobView({
           {new Date(job.createdAt).toLocaleString()}
         </span>
       </div>
+      {!terminal(job.state) &&
+        job.results
+          .filter((r) => r.state === 'running')
+          .map((r) => (
+            <div className="lab-live" key={r.id}>
+              <strong>
+                {r.target.accountName || r.target.account} · {r.target.model}
+              </strong>
+              <div className="sample-grid">
+                {r.samples.map((sample, i) => (
+                  <div key={i} className="sample-tile">
+                    <header>
+                      <b>
+                        {localize(t, '采样', '取樣', 'Sample')} {i + 1}
+                      </b>
+                      <small>
+                        {sample.count}/{sample.expected_count} · {stateLabel(t, sample.state)}
+                      </small>
+                    </header>
+                    <SamplePlot sample={sample} locale={t.locale} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
       <div className="run-context">
         {job.preset && (
           <span>
@@ -1923,6 +2028,7 @@ function ResultRow({
                   {sample.count}
                   <small> / {sample.expected_count}</small>
                 </strong>
+                <SamplePlot sample={sample} locale={t.locale} />
                 <code>
                   {r.provenance[i]?.model ||
                     localize(t, '路由待确认', '路由待確認', 'Route unverified')}
@@ -2261,6 +2367,15 @@ function About({ t, version }: { t: Text; version: string }) {
     {
       label: localize(t, '指纹检测引擎', '指紋檢測引擎', 'Fingerprint engine'),
       url: 'https://github.com/Ikaleio/lm-detector',
+    },
+    {
+      label: localize(
+        t,
+        '界面参考 · Fingerprint Lab',
+        '介面參考 · Fingerprint Lab',
+        'UI reference · Fingerprint Lab',
+      ),
+      url: 'https://github.com/2010384626/Magpie-Fingerprint-Lab',
     },
   ];
   useEffect(() => {

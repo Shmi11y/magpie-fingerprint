@@ -25,6 +25,7 @@ import { serviceIdentity, VERSION } from './service-identity';
 import { createJob, normalizeRunConfig, runJob } from './detector';
 import { addAccountVerdicts, MANUAL_VERDICTS } from './verdict';
 import { nextPresetTime, presetInput, Presets } from './presets';
+import { readPolicy, reserveRound, nextRound, permittedTime } from './monitor-policy';
 import { monitorTargets } from './account-monitor';
 import { ACCOUNT_MONITOR_ID, MAX_TARGETS } from './types';
 import { demoModels, demoAccounts, demoHistory, demoAnalysis } from './demo';
@@ -451,13 +452,24 @@ export async function startServer(input: Options = {}) {
               response_id: 'demo',
               error: null,
             };
-            emit(job);
-            await Bun.sleep(350);
+            const count = job.challenges[i].expected_count;
+            const nums = Array.from(
+              { length: count },
+              (_, n) => 1 + ((n * 137 + n * n * 23 + i * 59) % 355),
+            );
+            for (let k = 1; k <= 4; k++) {
+              if (controller.signal.aborted) break;
+              const partial = nums.slice(0, Math.floor((count * k) / 4));
+              r.samples[i].raw_text = partial.join(', ');
+              r.samples[i].count = partial.length;
+              emit(job);
+              await Bun.sleep(85);
+            }
             r.samples[i] = {
               ...r.samples[i],
               state: 'complete',
-              text: '137, 42, 291, 65, 188',
-              raw_text: '137, 42, 291, 65, 188 (illustrative excerpt)',
+              text: nums.join(', '),
+              raw_text: nums.join(', '),
               count: job.challenges[i].expected_count,
             };
             r.provenance[i] = {
@@ -469,7 +481,12 @@ export async function startServer(input: Options = {}) {
             emit(job);
           }
           r.state = controller.signal.aborted ? 'cancelled' : 'completed';
-          r.analysis = controller.signal.aborted ? null : demoAnalysis(r.target.model);
+          r.analysis = controller.signal.aborted
+            ? null
+            : demoAnalysis(
+                r.target.model,
+                job.preset?.id === ACCOUNT_MONITOR_ID && r.target.account === 'demo-b',
+              );
           await persist(job);
           if (controller.signal.aborted) break;
         }
@@ -533,6 +550,15 @@ export async function startServer(input: Options = {}) {
           r.analysis = null;
         }
       addAccountVerdicts(job);
+      if (
+        job.preset?.id === ACCOUNT_MONITOR_ID &&
+        presets.get(ACCOUNT_MONITOR_ID)?.policy?.alerts !== false &&
+        (job.state === 'failed' ||
+          job.results.some(
+            (r) => r.verdict?.automatic === 'degraded' || r.verdict?.automatic === 'failed',
+          ))
+      )
+        job.alert = 'unread';
       // Publish completion after releasing the run, and queue its final write
       // before a new batch or a history deletion can touch the store.
       active.delete(job.id);
@@ -668,16 +694,20 @@ export async function startServer(input: Options = {}) {
     const now = Date.now();
     if (!next || next.nextRunAt > now) return;
     // Persist the next due time before dispatch so a restart cannot repeat this slot.
-    const claimed = {
-      ...next,
-      nextRunAt: nextPresetTime(next, now),
-      lastAttemptAt: now,
-      error: undefined,
-    };
+    const isMonitor = next.id === ACCOUNT_MONITOR_ID;
+    const deferred = isMonitor && permittedTime(next, now) > now;
+    const claimed = isMonitor
+      ? reserveRound(next, now)
+      : {
+          ...next,
+          nextRunAt: nextPresetTime(next, now),
+          lastAttemptAt: now,
+          error: undefined,
+        };
     const result = await presets.update(next.id, (current) =>
       current === next ? claimed : current,
     );
-    if (result !== claimed || presets.get(next.id) !== claimed || closed) return;
+    if (deferred || result !== claimed || presets.get(next.id) !== claimed || closed) return;
     monitorRunning = claimed.id === ACCOUNT_MONITOR_ID;
     try {
       if (monitorRunning) await runMonitor(claimed);
@@ -693,7 +723,7 @@ export async function startServer(input: Options = {}) {
         await presets
           .update(claimed.id, (current) =>
             current?.nextRunAt === claimed.nextRunAt && claimed.nextRunAt <= finish
-              ? { ...current, nextRunAt: nextPresetTime(claimed, finish) }
+              ? { ...current, nextRunAt: nextRound(claimed, finish) }
               : current,
           )
           .finally(() => {
@@ -704,6 +734,7 @@ export async function startServer(input: Options = {}) {
   }
 
   async function changeMonitor(body: {
+    policy?: unknown;
     action?: string;
     models?: string[];
     intervalMinutes?: number;
@@ -737,12 +768,24 @@ export async function startServer(input: Options = {}) {
           deadlineSeconds: 300,
         },
       });
-      return presets.update(ACCOUNT_MONITOR_ID, (current) => ({
-        ...draft,
-        id: ACCOUNT_MONITOR_ID,
-        monitorModels: ids,
-        nextRunAt: current?.nextRunAt != null ? nextPresetTime(draft) : Date.now(),
-      }));
+      return presets.update(ACCOUNT_MONITOR_ID, (current) => {
+        if (monitorRunning)
+          throw new RequestError('Wait for the current round before editing.', 409);
+        const updated: Preset = {
+          ...draft,
+          id: ACCOUNT_MONITOR_ID,
+          monitorModels: ids,
+          policy: readPolicy(body.policy ?? current?.policy),
+          usage: current?.usage,
+          lastAttemptAt: current?.lastAttemptAt,
+          nextRunAt: null,
+        };
+        updated.nextRunAt =
+          current?.nextRunAt != null
+            ? nextRound(updated, Date.now())
+            : permittedTime(updated, Date.now());
+        return updated;
+      });
     }
     if (!['pause', 'resume', 'run'].includes(action ?? ''))
       throw new RequestError('Unknown account monitoring action.', 400);
@@ -753,7 +796,11 @@ export async function startServer(input: Options = {}) {
       if (action === 'run' && current.nextRunAt === null)
         throw new RequestError('Resume account monitoring first.', 409);
       if (action === 'resume' && current.nextRunAt !== null) return current;
-      return { ...current, nextRunAt: action === 'pause' ? null : Date.now(), error: undefined };
+      return {
+        ...current,
+        nextRunAt: action === 'pause' ? null : permittedTime(current, Date.now()),
+        error: undefined,
+      };
     });
   }
 
@@ -970,10 +1017,17 @@ export async function startServer(input: Options = {}) {
               historyRevision++;
               response = json(job);
             } else {
-              const m = path.match(/^\/api\/jobs\/([\w-]+)(?:\/(cancel|events|export))?$/);
+              const m = path.match(/^\/api\/jobs\/([\w-]+)(?:\/(cancel|events|export|ack))?$/);
               const job = m ? store.jobs.get(m[1]) : undefined;
               if (!job) return json({ error: 'Job not found' }, 404, cors);
-              if (m![2] === 'cancel' && req.method === 'POST') {
+              if (m![2] === 'ack' && req.method === 'POST') {
+                const updated = await store.update(job.id, (current) =>
+                  current.alert === 'unread' ? { ...current, alert: 'read' } : current,
+                );
+                if (!updated) throw new RequestError('Job not found', 404);
+                historyRevision++;
+                response = json({ ok: true });
+              } else if (m![2] === 'cancel' && req.method === 'POST') {
                 active.get(job.id)?.abort(new Error('Cancelled by user'));
                 response = json(job);
               } else if (m![2] === 'export' && req.method === 'GET')

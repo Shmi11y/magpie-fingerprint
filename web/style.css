@@ -1475,15 +1475,13 @@ a.about-url:hover {
 .monitor-actions,
 .monitor-submit,
 .monitor-submit label,
-.monitor-provider label,
-.monitor-model {
+.monitor-provider label {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 .monitor-header,
-.monitor-model,
 .monitor-submit {
   justify-content: space-between;
   gap: 12px;
@@ -1546,64 +1544,10 @@ a.about-url:hover {
 .monitor-submit button {
   min-height: 32px;
 }
-.monitor-account {
-  display: grid;
-  grid-template-columns: minmax(125px, 22%) minmax(0, 1fr);
-  gap: 10px 16px;
-  padding: 14px;
-  align-items: start;
-}
-.monitor-account + .monitor-account,
-.monitor-model + .monitor-model {
-  border-top: 1px solid var(--line);
-}
-.monitor-account > .verdict-target {
-  grid-row: 1;
-}
-.monitor-model {
-  grid-column: 2;
-}
-.monitor-model + .monitor-model {
-  padding-top: 10px;
-}
-.monitor-model > .verdict-target {
-  flex: 1 1 220px;
-}
-.monitor-model .app-menu {
-  max-width: 100%;
-}
-.monitor-actions button.verdict-badge {
-  border: 0;
-  cursor: pointer;
-}
-.monitor-actions button.verdict-badge[aria-pressed='true'] {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.monitor-details {
-  flex: 1 0 100%;
-  min-width: 0;
-}
-.monitor-account > .verdict-badge {
-  justify-self: start;
-}
-.account-verdicts .view-heading {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
-}
 .monitor-extra {
   scroll-margin-top: 20px;
 }
 @media (max-width: 740px) {
-  .monitor-account {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .monitor-model {
-    grid-column: 1;
-  }
   .monitor-header,
   .account-verdicts .view-heading {
     align-items: flex-start;

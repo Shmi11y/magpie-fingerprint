@@ -49,6 +49,8 @@ export interface Preset extends PresetInput {
   lastAttemptAt?: number;
   error?: string;
   monitorModels?: string[];
+  policy?: import('./monitor-policy').MonitorPolicy;
+  usage?: { day: string; rounds: number };
 }
 export interface Provenance {
   session: string;
@@ -93,6 +95,7 @@ export interface Job {
   id: string;
   createdAt: string;
   finishedAt?: string;
+  alert?: 'unread' | 'read';
   state: 'queued' | 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
   config: RunConfig;
   challenges: Challenge[];

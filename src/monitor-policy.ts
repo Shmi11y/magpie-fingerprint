@@ -1,0 +1,83 @@
+import type { Preset } from './types';
+
+export interface MonitorPolicy {
+  dailyLimit: number;
+  jitter: number;
+  start: string;
+  end: string;
+  alerts: boolean;
+}
+
+export const defaults: MonitorPolicy = {
+  dailyLimit: 0,
+  jitter: 0,
+  start: '00:00',
+  end: '00:00',
+  alerts: true,
+};
+export function readPolicy(input: unknown): MonitorPolicy {
+  if (input === undefined) return { ...defaults };
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    throw new Error('Invalid schedule');
+  const { dailyLimit, jitter, start, end, alerts } = { ...defaults, ...input };
+  const clock = (s: unknown) => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+  if (
+    !Number.isInteger(dailyLimit) ||
+    dailyLimit < 0 ||
+    dailyLimit > 1440 ||
+    !Number.isInteger(jitter) ||
+    jitter < 0 ||
+    jitter > 50 ||
+    !clock(start) ||
+    !clock(end) ||
+    typeof alerts !== 'boolean'
+  )
+    throw new Error('Invalid monitoring limits or time window');
+  return { dailyLimit, jitter, start, end, alerts };
+}
+
+export function localDay(ms: number) {
+  const date = new Date(ms);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].join('-');
+}
+
+export function usedToday(p: Preset, now: number) {
+  return p.usage?.day === localDay(now) ? p.usage.rounds : 0;
+}
+
+function minutes(clock: string) {
+  const [hour, minute] = clock.split(':').map(Number);
+  return hour * 60 + minute;
+}
+
+// Apply the daily budget first, then move into the local window, including overnight windows.
+export function permittedTime(p: Preset, ms: number) {
+  const policy = p.policy ?? defaults;
+  const date = new Date(ms);
+  if (policy.dailyLimit && usedToday(p, ms) >= policy.dailyLimit) date.setHours(24, 0, 0, 0);
+  const start = minutes(policy.start),
+    end = minutes(policy.end);
+  const clock = date.getHours() * 60 + date.getMinutes();
+  if (
+    start === end ||
+    (start < end ? clock >= start && clock < end : clock >= start || clock < end)
+  )
+    return +date;
+  date.setHours((clock >= start ? 24 : 0) + Math.floor(start / 60), start % 60, 0, 0);
+  return +date;
+}
+export function nextRound(p: Preset, now: number, random = Math.random()) {
+  const delta = p.intervalMinutes * 60000 * (1 + (random * (p.policy?.jitter ?? 0)) / 100);
+  return permittedTime(p, now + Math.round(delta));
+}
+export function reserveRound(p: Preset, now: number) {
+  const allowed = permittedTime(p, now);
+  if (allowed > now) return { ...p, nextRunAt: allowed };
+  const counted = {
+    ...p,
+    usage: { day: localDay(now), rounds: usedToday(p, now) + 1 },
+    lastAttemptAt: now,
+    error: undefined,
+  };
+  return { ...counted, nextRunAt: nextRound(counted, now) };
+}

@@ -159,13 +159,16 @@ test('monitor starts immediately, persists verdicts, pauses, and refreshes once 
     await waitFor(async () => !(await state()).monitorRunning);
     const [job] = await monitorJobs();
     expect(job.config.targets.map((t) => t.account)).toEqual(['demo-a', 'demo-b', 'demo-c']);
-    expect(job.results.map((r) => r.verdict?.automatic)).toEqual(['normal', 'normal', 'normal']);
+    expect(job.results.map((r) => r.verdict?.automatic)).toEqual(['normal', 'degraded', 'normal']);
+    expect(job.alert).toBe('unread');
+    expect((await api('jobs/' + job.id + '/ack', 'POST')).ok).toBe(true);
     expect((await state()).presets[0].nextRunAt!).toBeGreaterThan(Date.now());
     expect((await post({ action: 'pause' })).ok).toBe(true);
     await service.close();
     ({ service, api } = await openDemo(dir, uiDir));
     expect((await state()).presets[0].nextRunAt).toBeNull();
     expect((await monitorJobs())[0].results[0].verdict?.automatic).toBe('normal');
+    expect((await monitorJobs())[0].alert).toBe('read');
     expect((await post({ action: 'run' })).status).toBe(409);
     expect((await post({ action: 'resume' })).ok).toBe(true);
     await waitFor(async () => (await monitorJobs()).length === 2);
@@ -181,3 +184,43 @@ test('monitor starts immediately, persists verdicts, pauses, and refreshes once 
     await rm(dir, { recursive: true, force: true });
   }
 }, 15000);
+
+test('monitor budget survives edits, pause, clearing history and restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fp-budget-'));
+  const uiDir = join(dir, 'ui');
+  await mkdir(uiDir);
+  await writeFile(join(uiDir, 'index.html'), '<head></head>');
+  let { service, api } = await openDemo(dir, uiDir);
+  const draft = {
+    action: 'save',
+    models: [demoModels[0].id],
+    intervalMinutes: 1,
+    policy: { dailyLimit: 1, alerts: false },
+  };
+  const post = (body: object) => api('monitor', 'POST', body);
+  try {
+    expect((await post({ ...draft, policy: { start: '24:90' } })).status).toBe(400);
+    expect((await post(draft)).ok).toBe(true);
+    let updated: Updates | undefined;
+    for (let i = 0; i < 220; i++) {
+      updated = (await (await api('updates?since=-1')).json()) as Updates;
+      if (!updated.monitorRunning && updated.presets[0].usage) break;
+      await Bun.sleep(25);
+    }
+    expect(updated?.jobs?.[0].alert).toBeUndefined();
+    expect(updated?.jobs?.[0].results[1].verdict?.automatic).toBe('degraded');
+    const day = updated!.presets[0].usage!.day;
+    expect((await api('jobs', 'DELETE')).ok).toBe(true);
+    await post({ action: 'pause' });
+    await post(draft);
+    await service.close();
+    ({ service, api } = await openDemo(dir, uiDir));
+    const preset = (await (await post({ action: 'run' })).json()) as Preset;
+    expect(preset.usage).toEqual({ day, rounds: 1 });
+    expect(preset.nextRunAt!).toBeGreaterThan(Date.now());
+    expect(await (await api('jobs')).json()).toEqual([]);
+  } finally {
+    await service.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 10000);

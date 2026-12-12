@@ -42,3 +42,59 @@ test('first setup previews quota and covers all providers with an available mode
   expect(html).toContain('覆盖 3/3 个账号 · 每轮 9 次请求');
   expect(html).toContain('保存并开始首轮');
 });
+
+import { readPolicy, nextRound, permittedTime, reserveRound } from '../src/monitor-policy';
+import { seriesByAccount, distribution, Trend } from '../web/telemetry';
+import type { Preset } from '../src/types';
+
+test('activity windows roll over midnight and daily limits are per round', () => {
+  const time = (d: number, h: number, m = 0) => +new Date(2026, 11, d, h, m);
+  const p: Preset = {
+    id: 'account-monitor',
+    config: demoHistory().config,
+    name: 'demo',
+    nextRunAt: null,
+    intervalMinutes: 60,
+    policy: readPolicy({ dailyLimit: 1, start: '22:00', end: '06:00', jitter: 20 }),
+  };
+  expect(permittedTime(p, time(12, 6))).toBe(time(12, 22));
+  expect(permittedTime(p, time(12, 1))).toBe(time(12, 1));
+  expect(nextRound(p, time(12, 22), 0.5)).toBe(time(12, 23, 6));
+  expect(reserveRound(p, time(12, 7)).usage).toBeUndefined();
+  const claimed = reserveRound(p, time(12, 22));
+  expect(claimed.nextRunAt).toBe(time(13, 0));
+  expect(reserveRound(claimed, time(13, 0)).usage?.rounds).toBe(1);
+  const day = { ...p, policy: readPolicy({ start: '08:30', end: '18:00' }) };
+  expect(permittedTime(day, time(12, 18))).toBe(time(13, 8, 30));
+  expect(permittedTime(day, time(12, 8, 30))).toBe(time(12, 8, 30));
+  for (const policy of [{ dailyLimit: -1 }, { jitter: 51 }, { end: '13:66' }, { alerts: 'yes' }])
+    expect(() => readPolicy(policy)).toThrow();
+});
+
+test('timeline isolates each provider, account and model and honors overrides', () => {
+  const a = demoHistory(),
+    b = demoHistory();
+  b.createdAt = new Date(Date.parse(a.createdAt) + 60000).toISOString();
+  b.results[0].id = 'newer';
+  for (const job of [a, b]) addAccountVerdicts(job);
+  b.results[0].verdict!.override = { status: 'degraded', updatedAt: b.createdAt };
+  const index = seriesByAccount([a, b, { ...b, state: 'running' }]);
+  const points = index.get(JSON.stringify(['anthropic', 'demo-a']))!.get(demoModels[0].id)!;
+  expect(points.map((p) => p.result.id)).toEqual(['newer', 'demo-0']);
+  const html = renderToStaticMarkup(
+    <Trend points={points} locale="zh-Hans" render={(p) => p.result.id} />,
+  );
+  expect(html).toContain('1 次疑似降智');
+  expect(html).toContain('newer');
+});
+
+test('live sample histogram uses streamed numbers until the scoring text is ready', () => {
+  const sample = {
+    ...demoHistory().results[0].samples[0],
+    text: '',
+    raw_text: '1, 1, 2, 5, 10',
+    expected_count: 4,
+  };
+  expect(distribution(sample).bins).toEqual([2, 1, 0, 0, 1]);
+  expect(distribution({ ...sample, text: '3, 3' }).bins).toEqual([0, 0, 2]);
+});
