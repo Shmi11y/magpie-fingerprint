@@ -10,14 +10,17 @@ export const statusOf = (p: Point) => p.verdict.override?.status ?? p.verdict.au
 export const score = (p: Point) =>
   p.verdict.expected ? Math.round(100 * p.verdict.expected.probability) + '%' : '—';
 
-export function seriesByAccount(jobs: Job[]) {
+export function seriesByAccount(jobs: Job[], provider?: string) {
   const groups = new Map<string, Map<string, Point[]>>();
+  if (provider === '') return groups;
   for (const job of [...jobs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
     if (job.state === 'running' || job.state === 'queued') continue;
     for (const result of job.results) {
       const { model, account } = result.target;
       if (!account || !result.verdict) continue;
-      const key = JSON.stringify([model.split('/')[0], account]);
+      const source = model.split('/')[0];
+      if (provider && source !== provider) continue;
+      const key = JSON.stringify([source, account]);
       const models = groups.get(key) ?? new Map<string, Point[]>();
       const points = models.get(model) ?? [];
       points.push({ job, result, verdict: result.verdict });

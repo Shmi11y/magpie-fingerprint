@@ -4,6 +4,7 @@ import { MAX_INTERVAL_MINUTES, type Account, type Model, type Preset } from '../
 import { monitorTargets } from '../src/account-monitor';
 import type { Locale } from './locale';
 import { AppMenu } from './AppMenu';
+import { ProviderPicker } from './provider-picker';
 
 export type MonitorAction =
   | { action: 'save'; models: string[]; intervalMinutes: number; policy: MonitorPolicy }
@@ -38,9 +39,6 @@ export function MonitorSettings({
   const outside = next > Date.now();
   const [busy, setBusy] = useState(false);
   const [provider, setProvider] = useState('');
-  const providers = [...new Set(accounts.map((a) => a.provider))].sort(
-    (a, b) => Number(b.toLowerCase() === 'codex') - Number(a.toLowerCase() === 'codex'),
-  );
   const selected = (draft?.ids ?? monitor?.monitorModels ?? []).flatMap(
     (id) => models.find((m) => m.id === id) ?? [],
   );
@@ -69,7 +67,7 @@ export function MonitorSettings({
     <section className="list monitor-settings">
       <header className="monitor-header">
         <div>
-          <h2>{tr('自动监测', '自動監測', 'Automatic monitoring')}</h2>
+          <h2>{tr('检测计划', '檢測計畫', 'Test schedule')}</h2>
           <p role="status">
             {running
               ? tr('正在检测', '正在檢測', 'Running')
@@ -149,32 +147,12 @@ export function MonitorSettings({
               )}
             </p>
             <div className="monitor-models">
-              <div className="catalog-field">
-                <span>{tr('模型供应商', '模型供應商', 'Provider')}</span>
-                <AppMenu
-                  label={tr('模型供应商', '模型供應商', 'Provider')}
-                  value={provider}
-                  placeholder={
-                    providers.length
-                      ? tr('请选择供应商', '請選擇供應商', 'Choose a provider')
-                      : tr('暂无可用账号', '暫無可用帳號', 'No available accounts')
-                  }
-                  disabled={!providers.length}
-                  options={providers.map((name) => {
-                    const count = accounts.filter((a) => a.provider === name).length;
-                    return {
-                      value: name,
-                      label:
-                        name +
-                        ' · ' +
-                        count +
-                        ' ' +
-                        tr('个账号', '個帳號', count === 1 ? 'account' : 'accounts'),
-                    };
-                  })}
-                  onChange={setProvider}
-                />
-              </div>
+              <ProviderPicker
+                accounts={accounts}
+                locale={locale}
+                value={provider}
+                onChange={setProvider}
+              />
               {provider && (
                 <div className="catalog-field">
                   <span>{tr('监测模型', '監測模型', 'Models')}</span>

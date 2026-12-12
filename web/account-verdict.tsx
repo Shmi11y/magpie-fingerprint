@@ -1,5 +1,5 @@
 import { seriesByAccount, Timeline, Trend, score } from './telemetry';
-import { MagnifyingGlass, ChartBar, Users } from '@phosphor-icons/react';
+import { MagnifyingGlass, ChartBar } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
 import type {
   Account,
@@ -17,6 +17,7 @@ import {
   NORMAL_MIN,
 } from '../src/verdict';
 import { AppMenu } from './AppMenu';
+import { ProviderPicker } from './provider-picker';
 import type { Locale } from './locale';
 
 type VerdictChange = (
@@ -151,6 +152,8 @@ export function VerdictEvidence({ verdict, locale }: { verdict: AccountVerdict; 
 }
 
 export function AccountVerdicts({
+  provider,
+  onProviderChange,
   jobs,
   accounts,
   availableModels,
@@ -159,6 +162,8 @@ export function AccountVerdicts({
   onChange,
   renderDetails,
 }: {
+  provider: string;
+  onProviderChange: (provider: string) => void;
   jobs: Job[];
   accounts: Account[];
   availableModels: Model[];
@@ -171,10 +176,10 @@ export function AccountVerdicts({
     close: () => void,
   ) => React.ReactNode;
 }) {
-  const latest = useMemo(() => seriesByAccount(jobs), [jobs]);
+  const members = provider ? accounts.filter((account) => account.provider === provider) : [];
+  const latest = useMemo(() => seriesByAccount(jobs, provider), [jobs, provider]);
   const tr = (a: string, b: string, c: string) => translate(locale, a, b, c);
   const [search, setSearch] = useState('');
-  const [provider, setProvider] = useState('');
   const [onlyIssues, setOnlyIssues] = useState(false);
   const available = new Set(availableModels.map((model) => model.id));
   const providers = new Set(availableModels.map((model) => model.provider));
@@ -183,7 +188,7 @@ export function AccountVerdicts({
   const priority = ['degraded', 'failed', 'pending', 'unavailable', 'untested', 'normal'] as const;
   const [filter, setFilter] = useState<(typeof priority)[number]>();
   const [detail, setDetail] = useState<string>();
-  const rows = accounts
+  const rows = members
     .map((account) => {
       const key = JSON.stringify([account.provider, account.id]);
       const results = latest.get(key);
@@ -207,13 +212,11 @@ export function AccountVerdicts({
     (row) =>
       (!activeFilter || row.status === activeFilter) &&
       (!onlyIssues || ['degraded', 'failed'].includes(row.status)) &&
-      (!provider || row.account.provider === provider) &&
       [row.account.id, row.account.name, row.account.provider, ...row.models]
         .join(' ')
         .toLowerCase()
         .includes(query),
   );
-  const groups = [...new Set(visible.map((row) => row.account.provider))];
   const labels = {
     normal: tr('正常', '正常', 'Normal'),
     degraded: tr('疑似降智', '疑似降智', 'Suspected'),
@@ -222,8 +225,62 @@ export function AccountVerdicts({
     untested: tr('未检测', '未檢測', 'Not tested'),
     unavailable,
   };
+  const picker = (
+    <ProviderPicker
+      accounts={accounts}
+      locale={locale}
+      value={provider}
+      onChange={onProviderChange}
+    />
+  );
+  if (!members.length) {
+    return (
+      <div className="list account-picker">
+        {picker}
+        <p className="muted-line">
+          {!accounts.length
+            ? tr(
+                'Magpie 暂无可识别的订阅账号。',
+                'Magpie 暫無可識別的訂閱帳號。',
+                'No discoverable subscription accounts.',
+              )
+            : tr(
+                '选择供应商后，可查看账号状态、历史趋势和人工标记。',
+                '選擇供應商後，可查看帳號狀態、歷史趨勢和人工標記。',
+                'Choose a provider to view account status, trends and manual verdicts.',
+              )}
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="account-verdicts">
+      <div className="lab-filters">
+        {picker}
+        <button
+          type="button"
+          className="secondary-button"
+          aria-pressed={onlyIssues}
+          onClick={() => {
+            setOnlyIssues(!onlyIssues);
+            setFilter(undefined);
+          }}
+        >
+          {tr('仅看异常', '僅看異常', 'Issues only')}
+        </button>
+        <label>
+          <MagnifyingGlass size={15} />
+          <input
+            type="search"
+            placeholder={tr('搜索账号或模型', '搜尋帳號或模型', 'Search accounts or models')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+        <small>
+          {visible.length} / {members.length}
+        </small>
+      </div>
       <div className="lab-stats">
         <button
           type="button"
@@ -232,10 +289,9 @@ export function AccountVerdicts({
             setFilter(undefined);
             setOnlyIssues(false);
             setSearch('');
-            setProvider('');
           }}
         >
-          <strong>{accounts.length}</strong>
+          <strong>{members.length}</strong>
           {tr('全部账号', '全部帳號', 'All accounts')}
         </button>
         {(['normal', 'degraded', 'pending', 'failed', 'untested', 'unavailable'] as const).map(
@@ -262,153 +318,97 @@ export function AccountVerdicts({
           },
         )}
       </div>
-      <div className="lab-filters">
-        <button
-          type="button"
-          className="secondary-button"
-          aria-pressed={onlyIssues}
-          onClick={() => {
-            setOnlyIssues(!onlyIssues);
-            setFilter(undefined);
-          }}
-        >
-          {tr('仅看异常', '僅看異常', 'Issues only')}
-        </button>
-        <select
-          aria-label={tr('提供商', '提供商', 'Provider')}
-          value={provider}
-          onChange={(e) => setProvider(e.target.value)}
-        >
-          <option value="">{tr('全部提供商', '全部提供商', 'All providers')}</option>
-          {[...new Set(accounts.map((a) => a.provider))].map((name) => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
-        <label>
-          <MagnifyingGlass size={15} />
-          <input
-            type="search"
-            placeholder={tr('搜索账号或模型', '搜尋帳號或模型', 'Search accounts or models')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        <small>
-          {visible.length} / {accounts.length}
-        </small>
-      </div>
-      {!visible.length && (
+      {!visible.length ? (
         <p className="list verdict-record">
-          {accounts.length
-            ? tr('没有符合条件的账号', '沒有符合條件的帳號', 'No matching accounts')
-            : tr(
-                'Magpie 暂无可识别的订阅账号。',
-                'Magpie 暫無可識別的訂閱帳號。',
-                'No discoverable subscription accounts.',
-              )}
+          {tr('没有符合条件的账号', '沒有符合條件的帳號', 'No matching accounts')}
         </p>
-      )}
-      {groups.map((name) => {
-        const members = visible.filter((row) => row.account.provider === name);
-        const issues = members.filter((row) => ['degraded', 'failed'].includes(row.status)).length;
-        return (
-          <details key={name} className="lab-group" open>
-            <summary>
-              <Users size={15} /> {name} <small>· {members.length}</small>{' '}
-              {issues > 0 && (
-                <small className="lab-danger">
-                  {issues} {tr('个异常', '個異常', 'issues')}
-                </small>
-              )}
-            </summary>
-            <div className="lab-grid">
-              {members.map(({ key, account, models, results }) => {
-                const expanded = models.some(
-                  (model) => detail && results?.get(model)?.[0].result.id === detail,
-                );
-                return (
-                  <article key={key} className={expanded ? 'lab-card wide' : 'lab-card'}>
-                    <header title={account.id}>{account.name || account.id}</header>
-                    {account.name && account.name !== account.id && (
-                      <small className="lab-id">{account.id}</small>
-                    )}
-                    {!models.length && (
-                      <p className="lab-meta">
-                        {providers.has(account.provider) ? unconfigured : unavailable}
-                      </p>
-                    )}
-                    {models.map((model) => {
-                      const points = results?.get(model) ?? [];
-                      const entry = points[0];
-                      const open = entry && detail === entry.result.id;
-                      return (
-                        <div className="lab-model" key={model}>
+      ) : (
+        <div className="lab-grid">
+          {visible.map(({ key, account, models, results }) => {
+            const expanded = models.some(
+              (model) => detail && results?.get(model)?.[0].result.id === detail,
+            );
+            return (
+              <article key={key} className={expanded ? 'lab-card wide' : 'lab-card'}>
+                <header title={account.id}>{account.name || account.id}</header>
+                {account.name && account.name !== account.id && (
+                  <small className="lab-id">{account.id}</small>
+                )}
+                {!models.length && (
+                  <p className="lab-meta">
+                    {providers.has(account.provider) ? unconfigured : unavailable}
+                  </p>
+                )}
+                {models.map((model) => {
+                  const points = results?.get(model) ?? [];
+                  const entry = points[0];
+                  const open = entry && detail === entry.result.id;
+                  return (
+                    <div className="lab-model" key={model}>
+                      <div className="lab-flex">
+                        <strong title={model}>{model.slice(account.provider.length + 1)}</strong>
+                        {!available.has(model) ? (
+                          <small>{unavailable}</small>
+                        ) : entry ? (
+                          <VerdictBadge verdict={entry.verdict} locale={locale} />
+                        ) : (
+                          <small>{labels.untested}</small>
+                        )}
+                      </div>
+                      {entry && (
+                        <>
+                          <Timeline points={points.slice(0, 24)} locale={locale} />
                           <div className="lab-flex">
-                            <strong title={model}>{model.slice(name.length + 1)}</strong>
-                            {!available.has(model) ? (
-                              <small>{unavailable}</small>
-                            ) : entry ? (
-                              <VerdictBadge verdict={entry.verdict} locale={locale} />
-                            ) : (
-                              <small>{labels.untested}</small>
-                            )}
+                            <small>
+                              {tr('目标概率', '目標機率', 'Target')} <b>{score(entry)}</b>
+                            </small>
+                            <small>
+                              {new Date(entry.job.createdAt).toLocaleString(locale, {
+                                day: '2-digit',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </small>
                           </div>
-                          {entry && (
-                            <>
-                              <Timeline points={points.slice(0, 24)} locale={locale} />
-                              <div className="lab-flex">
-                                <small>
-                                  {tr('目标概率', '目標機率', 'Target')} <b>{score(entry)}</b>
-                                </small>
-                                <small>
-                                  {new Date(entry.job.createdAt).toLocaleString(locale, {
-                                    day: '2-digit',
-                                    month: 'short',
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  })}
-                                </small>
-                              </div>
-                              <div className="lab-card-controls">
-                                <button
-                                  type="button"
-                                  className="ghost-button"
-                                  aria-expanded={!!open}
-                                  onClick={() => setDetail(open ? undefined : entry.result.id)}
-                                >
-                                  <ChartBar size={15} />
-                                  {open
-                                    ? tr('收起详情', '收起詳情', 'Close')
-                                    : tr('趋势与详情', '趨勢與詳情', 'Trend & details')}{' '}
-                                  · {points.length}
-                                </button>
-                                <VerdictEditor
-                                  locale={locale}
-                                  verdict={entry.verdict}
-                                  onChange={(s) => onChange(entry.job.id, entry.result.id, s)}
-                                />
-                              </div>
-                              {open && (
-                                <Trend
-                                  points={points}
-                                  locale={locale}
-                                  render={(p) =>
-                                    renderDetails(p.result, p.job.demo, () => setDetail(undefined))
-                                  }
-                                />
-                              )}
-                            </>
+                          <div className="lab-card-controls">
+                            <button
+                              type="button"
+                              className="ghost-button"
+                              aria-expanded={!!open}
+                              onClick={() => setDetail(open ? undefined : entry.result.id)}
+                            >
+                              <ChartBar size={15} />
+                              {open
+                                ? tr('收起详情', '收起詳情', 'Close')
+                                : tr('趋势与详情', '趨勢與詳情', 'Trend & details')}{' '}
+                              · {points.length}
+                            </button>
+                            <VerdictEditor
+                              locale={locale}
+                              verdict={entry.verdict}
+                              onChange={(s) => onChange(entry.job.id, entry.result.id, s)}
+                            />
+                          </div>
+                          {open && (
+                            <Trend
+                              points={points}
+                              locale={locale}
+                              render={(p) =>
+                                renderDetails(p.result, p.job.demo, () => setDetail(undefined))
+                              }
+                            />
                           )}
-                        </div>
-                      );
-                    })}
-                  </article>
-                );
-              })}
-            </div>
-          </details>
-        );
-      })}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </article>
+            );
+          })}
+        </div>
+      )}
       <details className="verdict-rules">
         <summary>{translate(locale, '自动判定规则', '自動判定規則', 'Automatic rules')}</summary>
         <p className="muted-line">

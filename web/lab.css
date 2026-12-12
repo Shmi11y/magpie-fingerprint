@@ -36,7 +36,6 @@
 .lab-meta,
 .lab-heading small,
 .lab-card small,
-.lab-group summary small,
 .lab-filters small,
 .lab-live small {
   font-size: 11.5px;
@@ -90,10 +89,6 @@
 .lab-bars .failed {
   --ink: var(--red);
 }
-.lab-group summary .lab-danger {
-  color: var(--red);
-  margin-left: 10px;
-}
 .lab-stats .pending,
 .lab-bars .pending {
   --ink: var(--amber);
@@ -108,7 +103,6 @@
   background: var(--pill-hover);
 }
 .lab-filters label,
-.lab-filters select,
 .policy-grid input {
   display: flex;
   align-items: center;
@@ -150,21 +144,28 @@
   color: var(--accent);
   background: var(--accent-soft);
 }
-.lab-group {
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--lab-surface);
-  padding: 11px;
+.account-picker {
+  padding: 16px;
 }
-.lab-group > summary {
-  font-size: 13px;
-  overflow-wrap: anywhere;
+.account-picker .muted-line {
+  margin: 10px 0 0;
 }
-.lab-group summary svg {
-  vertical-align: middle;
-  margin: 0 4px;
-  color: var(--muted);
+.account-picker .provider-picker,
+.lab-filters .provider-picker {
+  width: min(100%, 280px);
+}
+.lab-filters {
+  align-items: end;
+}
+.lab-filters label,
+.lab-filters .secondary-button {
+  min-height: 34px;
+}
+.lab-filters small {
+  line-height: 34px;
+}
+.account-verdicts {
+  grid-template-columns: minmax(0, 1fr);
 }
 .lab-grid {
   display: grid;
@@ -485,7 +486,8 @@
   .lab-card {
     padding: 10px;
   }
-  .lab-group {
-    padding: 8px;
+  .account-picker .provider-picker,
+  .lab-filters .provider-picker {
+    width: 100%;
   }
 }

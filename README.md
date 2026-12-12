@@ -33,15 +33,13 @@ magpie plugin add github:Shmi11y/magpie-fingerprint
 
 Open **Fingerprint** in the sidebar, or choose **Fingerprint** from a provider's menu.
 
-## Account monitoring
-
-The dashboard and sampling views draw on [Magpie Fingerprint Lab](https://github.com/2010384626/Magpie-Fingerprint-Lab). Filter provider groups by account, model or status. Each model shows the last 24 verdicts. Open **Trend & details** for 24 hours, 7 days, 30 days or all history. Bar heights encode target probabilities and colors reflect verdicts including manual overrides. Click a bar to inspect the run. The hourly chart counts suspected degradation. Sample histograms use the largest number observed so far in each reply and do not affect scoring.
+## Automatic tests
 
 Choose a provider first, then add its models. Codex appears first when available. The initial selection is empty. Switching providers keeps selected models visible. Click × to remove a model.
 
 Review the account and request counts, set an interval and click **Save and start first round**. Each account and model pair uses three requests. The service queues batches of up to 24 pairs and continues while the page is closed. An overdue monitor runs once on service restart.
 
-Each round includes new cached accounts for configured providers. Select models for new providers. The dashboard flags unavailable models, prioritizes suspected degradation and failures, and offers details and manual verdicts. Pausing stops subsequent batches. Cancel the current batch separately. At 200 batches only the oldest automatic monitoring records rotate. If other history fills the available space, clear some manually.
+Each round includes new cached accounts for configured providers. Select models for new providers. Pausing stops subsequent batches. Cancel the current batch separately. At 200 batches only the oldest automatic monitoring records rotate. If other history fills the available space, clear some manually.
 
 The monitor supports overnight windows in local time, up to 50% additional random delay and a daily cap. Equal times allow the entire day. Zero means unlimited. Each round counts once before dispatch, including Run now, failed or cancelled rounds, even across multiple batches. The count survives pauses, edits, history clearing and restarts. Manual tests are independent of these limits.
 
@@ -49,15 +47,19 @@ If enabled, failed checks and suspected degradation in monitor batches generate 
 
 ## Manual test
 
-Open **Manual test** below **Account monitoring**. The provider menu in Magpie opens this page directly. Choose a provider and account above the model list, then check the models to test. Switch accounts to add the same model again and review the pairs under Detection targets. Choose Automatic routing to use the gateway's default route. Each selected pair sends three requests and uses the corresponding quota.
+Open **Manual test** below **Automatic tests**. The provider menu in Magpie opens this page directly. Choose a provider and account above the model list, then check the models to test. Switch accounts to add the same model again and review the pairs under Detection targets. Choose Automatic routing to use the gateway's default route. Each selected pair sends three requests and uses the corresponding quota.
 
 ## History
 
-Configure recurring tests in **Account monitoring**. Legacy custom schedules remain on disk and no longer run. Once the active batch finishes, **Clear history** removes all records and keeps monitor settings. Temporary custom headers apply to manual runs only.
+Configure recurring tests in **Automatic tests**. Legacy custom schedules remain on disk and no longer run. Once the active batch finishes, **Clear history** removes all records and keeps monitor settings. Temporary custom headers apply to manual runs only.
 
-## Account verdicts
+## Account status
 
-**Account monitoring** shows the latest run for each pinned account and model. With three valid samples and an exact reference match, the target must rank first at 75% or higher to be marked **Normal**. The plugin marks **Suspected degradation** if the target is at or below 10% and another candidate leads at 80% or higher. These percentages come from the fingerprint reference bank. Weaker evidence is inconclusive, and sampling or routing errors are shown as failures.
+Choose a provider in **Account status** to see only its account cards and counts. Codex appears first when available. Changing the provider on this page leaves your automatic tests unchanged. Suspected degradation and failures appear first.
+
+The account status and sampling views draw on [Magpie Fingerprint Lab](https://github.com/2010384626/Magpie-Fingerprint-Lab). Search by account or model, or select **Issues only**. Each model shows the last 24 verdicts. Open **Trend & details** for 24 hours, 7 days, 30 days or all history. Bar heights encode target probabilities and colors reflect verdicts including manual overrides. Click a bar to inspect the run. The hourly chart counts suspected degradation. Sample histograms use the largest number observed so far in each reply and do not affect scoring.
+
+**Account status** shows the latest run for each pinned account and model. With three valid samples and an exact reference match, the target must rank first at 75% or higher to be marked **Normal**. The plugin marks **Suspected degradation** if the target is at or below 10% and another candidate leads at 80% or higher. These percentages come from the fingerprint reference bank. Weaker evidence is inconclusive, and sampling or routing errors are shown as failures.
 
 Edit the verdict on the account page or in the result details. A manual override applies to that run and can be reset. History and JSON exports retain the original automatic verdict and evidence. The override workflow is inspired by [gateway-ops](https://github.com/guliansheng/gateway-ops#分组降智测试).
 

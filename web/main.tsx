@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { homepage, version as buildVersion } from '../package.json';
 import {
-  SquaresFour,
+  Timer,
+  Users,
   Fingerprint,
   Info,
   ArrowClockwise,
@@ -254,7 +255,7 @@ const stateLabel = (t: Text, state: string) =>
   })[state] || state;
 const localize = (t: Text, hans: string, hant: string, english: string) =>
   t.locale === 'en' ? english : t.locale === 'zh-Hant' ? hant : hans;
-const sections = ['detect', 'manual', 'history', 'about'] as const;
+const sections = ['detect', 'manual', 'accounts', 'history', 'about'] as const;
 
 function App() {
   const [lang, setLang] = useState<Locale>(() => {
@@ -280,6 +281,7 @@ function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [error, setError] = useState('');
   const [section, setSection] = useState<(typeof sections)[number]>('detect');
+  const [statusProvider, setStatusProvider] = useState('');
   const [job, setJob] = useState<Job | null>(null);
   const [history, setHistory] = useState<Job[]>([]);
   const [monitor, setMonitor] = useState<Preset>();
@@ -694,6 +696,20 @@ function App() {
       updatesEpoch.current++;
     }
   };
+  const titles = {
+    detect: localize(t, '自动检测', '自動檢測', 'Automatic tests'),
+    manual: localize(t, '手动检测', '手動檢測', 'Manual test'),
+    accounts: localize(t, '账号状态', '帳號狀態', 'Account status'),
+    history: t.history,
+    about: t.about,
+  };
+  const icons = {
+    detect: Timer,
+    manual: Fingerprint,
+    accounts: Users,
+    history: ClockCounterClockwise,
+    about: Info,
+  };
   return (
     <div className={`app-shell ${embedded ? 'embedded' : 'standalone'}`}>
       <div className="page-tools">
@@ -728,51 +744,26 @@ function App() {
             }
           }}
         >
-          <button
-            className={`opt ${section === 'detect' ? 'on' : ''}`}
-            id="tab-detect"
-            role="tab"
-            aria-selected={section === 'detect'}
-            aria-controls="fingerprint-panel"
-            tabIndex={section === 'detect' ? 0 : -1}
-            onClick={() => setSection('detect')}
-          >
-            <SquaresFour size={16} /> {localize(t, '账号监测', '帳號監測', 'Account monitoring')}
-          </button>
-          <button
-            className={`opt ${section === 'manual' ? 'on' : ''}`}
-            id="tab-manual"
-            role="tab"
-            aria-selected={section === 'manual'}
-            aria-controls="fingerprint-panel"
-            tabIndex={section === 'manual' ? 0 : -1}
-            onClick={() => setSection('manual')}
-          >
-            <Fingerprint size={16} /> {localize(t, '手动检测', '手動檢測', 'Manual test')}
-          </button>
-          <button
-            className={`opt ${section === 'history' ? 'on' : ''}`}
-            id="tab-history"
-            role="tab"
-            aria-selected={section === 'history'}
-            aria-controls="fingerprint-panel"
-            tabIndex={section === 'history' ? 0 : -1}
-            onClick={() => setSection('history')}
-          >
-            <ClockCounterClockwise size={16} /> {t.history}
-            {history.length > 0 && <span className="tab-count">{history.length}</span>}
-          </button>
-          <button
-            className={`opt ${section === 'about' ? 'on' : ''}`}
-            id="tab-about"
-            role="tab"
-            aria-selected={section === 'about'}
-            aria-controls="fingerprint-panel"
-            tabIndex={section === 'about' ? 0 : -1}
-            onClick={() => setSection('about')}
-          >
-            <Info size={16} /> {t.about}
-          </button>
+          {sections.map((id) => {
+            const Icon = icons[id];
+            return (
+              <button
+                key={id}
+                className={`opt ${section === id ? 'on' : ''}`}
+                id={`tab-${id}`}
+                role="tab"
+                aria-selected={section === id}
+                aria-controls="fingerprint-panel"
+                tabIndex={section === id ? 0 : -1}
+                onClick={() => setSection(id)}
+              >
+                <Icon size={16} /> {titles[id]}
+                {id === 'history' && history.length > 0 && (
+                  <span className="tab-count">{history.length}</span>
+                )}
+              </button>
+            );
+          })}
         </nav>
         <div className="page-status">
           {boot?.demo ? (
@@ -837,13 +828,9 @@ function App() {
         role="tabpanel"
         aria-labelledby={`tab-${section}`}
       >
-        {(section === 'detect' || section === 'manual') && (
+        {(section === 'detect' || section === 'manual' || section === 'accounts') && (
           <header className="lab-flex lab-heading">
-            <h1>
-              {section === 'manual'
-                ? localize(t, '手动检测', '手動檢測', 'Manual test')
-                : localize(t, '账号看板', '帳號看板', 'Account overview')}
-            </h1>
+            <h1>{titles[section]}</h1>
             <small>
               {boot?.bank?.modelCount != null
                 ? localize(t, '参考库', '參考庫', 'Reference') +
@@ -865,6 +852,36 @@ function App() {
             </button>
           </div>
         )}
+        {boot && (
+          <div hidden={section !== 'detect'}>
+            <div className="monitor-workspace">
+              <MonitorSettings
+                accounts={boot.accounts}
+                models={boot.models}
+                monitor={monitor}
+                running={monitorRunning}
+                ready={boot.gateway.reachable}
+                locale={t.locale}
+                onAction={changeMonitor}
+              />
+              {section === 'detect' &&
+                job &&
+                job.preset?.id === ACCOUNT_MONITOR_ID &&
+                !terminal(job.state) && (
+                  <JobView
+                    key={job.id}
+                    job={job}
+                    t={t}
+                    expanded={expanded}
+                    setExpanded={setExpanded}
+                    onCancel={() => cancel(job.id)}
+                    onDownload={() => download(job.id)}
+                    onVerdict={(id, status) => changeVerdict(job.id, id, status)}
+                  />
+                )}
+            </div>
+          </div>
+        )}
         {section === 'history' ? (
           <History
             history={history}
@@ -878,46 +895,24 @@ function App() {
           />
         ) : section === 'about' ? (
           <About t={t} version={boot?.version ?? buildVersion} />
-        ) : section === 'detect' ? (
-          <div className="monitor-workspace">
-            {boot && (
-              <>
-                <MonitorSettings
-                  accounts={boot.accounts}
-                  models={boot.models}
-                  monitor={monitor}
-                  running={monitorRunning}
-                  ready={boot.gateway.reachable}
-                  locale={t.locale}
-                  onAction={changeMonitor}
-                />
-                {job && job.preset?.id === ACCOUNT_MONITOR_ID && !terminal(job.state) && (
-                  <JobView
-                    key={job.id}
-                    job={job}
-                    t={t}
-                    expanded={expanded}
-                    setExpanded={setExpanded}
-                    onCancel={() => cancel(job.id)}
-                    onDownload={() => download(job.id)}
-                    onVerdict={(id, status) => changeVerdict(job.id, id, status)}
-                  />
-                )}
-                <AccountVerdicts
-                  availableModels={boot.models}
-                  jobs={history}
-                  accounts={boot.accounts}
-                  monitoredModels={monitor?.monitorModels ?? []}
-                  locale={t.locale}
-                  onChange={changeVerdict}
-                  renderDetails={(result, demo, close) => (
-                    <ResultRow r={result} demo={demo} t={t} expanded toggle={close} />
-                  )}
-                />
-              </>
-            )}
-          </div>
-        ) : (
+        ) : section === 'accounts' ? (
+          boot && (
+            <AccountVerdicts
+              key={statusProvider}
+              provider={statusProvider}
+              onProviderChange={setStatusProvider}
+              availableModels={boot.models}
+              jobs={history}
+              accounts={boot.accounts}
+              monitoredModels={monitor?.monitorModels ?? []}
+              locale={t.locale}
+              onChange={changeVerdict}
+              renderDetails={(result, demo, close) => (
+                <ResultRow r={result} demo={demo} t={t} expanded toggle={close} />
+              )}
+            />
+          )
+        ) : section === 'manual' ? (
           <div className="manual-workspace">
             <div className="workspace-grid">
               <section className="list panel models-panel">
@@ -1511,7 +1506,7 @@ function App() {
               </p>
             )}
           </div>
-        )}
+        ) : null}
       </main>
     </div>
   );
@@ -1625,7 +1620,7 @@ function JobView({
         {job.preset && (
           <span>
             {job.preset.id === ACCOUNT_MONITOR_ID
-              ? localize(t, '自动监测', '自動監測', 'Automatic monitoring')
+              ? localize(t, '自动检测', '自動檢測', 'Automatic tests')
               : job.preset.name}
           </span>
         )}
@@ -1968,7 +1963,7 @@ function History({
                           {' '}
                           · {localize(t, '定时', '定時', 'Scheduled')} ·{' '}
                           {j.preset.id === ACCOUNT_MONITOR_ID
-                            ? localize(t, '账号监测', '帳號監測', 'Account monitoring')
+                            ? localize(t, '自动检测', '自動檢測', 'Automatic tests')
                             : j.preset.name}
                         </>
                       )}

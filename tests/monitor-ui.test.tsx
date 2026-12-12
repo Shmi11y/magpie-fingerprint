@@ -5,12 +5,37 @@ import { addAccountVerdicts } from '../src/verdict';
 import { AccountVerdicts } from '../web/account-verdict';
 import { MonitorSettings } from '../web/monitor-settings';
 
-test('dashboard prioritizes abnormal accounts, follows manual overrides and flags missing models', () => {
-  const job = demoHistory();
-  addAccountVerdicts(job);
-  const render = () =>
+test('account status hides account details and statistics until a provider is selected', () => {
+  const render = (accounts = demoAccounts) =>
     renderToStaticMarkup(
       <AccountVerdicts
+        provider=""
+        onProviderChange={() => {}}
+        availableModels={demoModels}
+        accounts={accounts}
+        jobs={[demoHistory()]}
+        monitoredModels={[]}
+        locale="zh-Hans"
+        onChange={async () => {}}
+        renderDetails={() => null}
+      />,
+    );
+  const html = render();
+  expect(html).toContain('请选择供应商');
+  expect(html).not.toContain('Demo A');
+  expect(html).not.toContain('lab-stats');
+  expect(html).not.toContain('lab-card');
+  expect(render([])).toContain('暂无可识别的订阅账号');
+});
+
+test('account status scopes counts, trends, verdicts and missing models to one provider', () => {
+  const job = demoHistory();
+  addAccountVerdicts(job);
+  const render = (provider = 'anthropic') =>
+    renderToStaticMarkup(
+      <AccountVerdicts
+        provider={provider}
+        onProviderChange={() => {}}
         availableModels={demoModels.slice(0, 1)}
         accounts={demoAccounts}
         jobs={[job]}
@@ -22,7 +47,15 @@ test('dashboard prioritizes abnormal accounts, follows manual overrides and flag
     );
   const html = render();
   expect(html).toContain('疑似降智 · 1');
-  expect(html).toContain('暂无可用模型 · 1');
+  expect(html).toContain('anthropic · 2 个账号');
+  expect(html).toContain('趋势与详情');
+  expect(html).toContain('修改标记');
+  expect(html).not.toContain('Demo C');
+  expect(html).not.toContain('暂无可用模型 · 1');
+  const other = render('openai');
+  expect(other).toContain('暂无可用模型 · 1');
+  expect(other).toContain('Demo C');
+  expect(other).not.toContain('Demo B');
   expect(html.indexOf('Demo B')).toBeLessThan(html.indexOf('Demo A'));
   job.results[1].verdict!.override = { status: 'normal', updatedAt: new Date().toISOString() };
   expect(render()).toContain('正常 · 2');
@@ -109,6 +142,10 @@ test('timeline isolates each provider, account and model and honors overrides', 
   for (const job of [a, b]) addAccountVerdicts(job);
   b.results[0].verdict!.override = { status: 'degraded', updatedAt: b.createdAt };
   const index = seriesByAccount([a, b, { ...b, state: 'running' }]);
+  expect(seriesByAccount([a, b], '').size).toBe(0);
+  expect(seriesByAccount([a, b], 'openai').has(JSON.stringify(['anthropic', 'demo-a']))).toBe(
+    false,
+  );
   const points = index.get(JSON.stringify(['anthropic', 'demo-a']))!.get(demoModels[0].id)!;
   expect(points.map((p) => p.result.id)).toEqual(['newer', 'demo-0']);
   const html = renderToStaticMarkup(

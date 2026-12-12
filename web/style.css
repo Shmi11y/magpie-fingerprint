@@ -1468,6 +1468,7 @@ a.about-url:hover {
   gap: 10px;
 }
 .monitor-models .app-menu-trigger > span:first-child,
+.provider-picker .app-menu-trigger > span:first-child,
 .monitor-selected button > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
