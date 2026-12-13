@@ -59,10 +59,20 @@ export class Gateway {
         id: m.id,
         name: String(m.display_name || m.name || m.id),
         provider: m.id.split('/')[0],
-        efforts: (Array.isArray(m.reasoning_levels)
-          ? m.reasoning_levels
-          : (m.supported_reasoning_levels || []).map((v: any) => v.effort)
-        ).filter((v: unknown) => typeof v === 'string'),
+        efforts: [
+          ...new Set<string>(
+            [m.reasoning_levels, m.supported_reasoning_levels].flatMap((levels) =>
+              Array.isArray(levels)
+                ? levels
+                    .map((item) => (typeof item === 'string' ? item : item?.effort))
+                    .filter(
+                      (value): value is string =>
+                        typeof value === 'string' && !!value && value.length <= 64,
+                    )
+                : [],
+            ),
+          ),
+        ],
         nativeEndpoints: Array.isArray(m.native_endpoints)
           ? m.native_endpoints.filter((v: unknown) => typeof v === 'string')
           : [],

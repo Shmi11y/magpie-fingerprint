@@ -1,35 +1,15 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Bell, WarningCircle } from '@phosphor-icons/react';
-import type { Job, TargetResult, AccountVerdict, Sample } from '../src/types';
+import type { Job, Sample } from '../src/types';
+import { comparisons, type Point } from '../src/evidence';
+import { ComparisonNote, signals, pct } from './monitor-evidence';
 import type { Locale } from './locale';
 
-export type Point = { job: Job; result: TargetResult; verdict: AccountVerdict };
+export { seriesByAccount, type Point } from '../src/evidence';
 const lang = (l: Locale) => (cn: string, tw: string, en: string) =>
   l === 'en' ? en : l === 'zh-Hant' ? tw : cn;
 export const statusOf = (p: Point) => p.verdict.override?.status ?? p.verdict.automatic;
-export const score = (p: Point) =>
-  p.verdict.expected ? Math.round(100 * p.verdict.expected.probability) + '%' : '—';
-
-export function seriesByAccount(jobs: Job[], provider?: string) {
-  const groups = new Map<string, Map<string, Point[]>>();
-  if (provider === '') return groups;
-  for (const job of [...jobs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
-    if (['running', 'queued', 'cancelled', 'interrupted'].includes(job.state)) continue;
-    for (const result of job.results) {
-      const { model, account } = result.target;
-      if (!account || !result.verdict || result.state === 'cancelled') continue;
-      const source = model.split('/')[0];
-      if (provider && source !== provider) continue;
-      const key = JSON.stringify([source, account]);
-      const models = groups.get(key) ?? new Map<string, Point[]>();
-      const points = models.get(model) ?? [];
-      points.push({ job, result, verdict: result.verdict });
-      models.set(model, points);
-      groups.set(key, models);
-    }
-  }
-  return groups;
-}
+export const score = (p: Point) => (p.verdict.expected ? pct(p.verdict.expected.probability) : '—');
 
 export function Timeline({
   points,
@@ -244,9 +224,19 @@ export function AlertCenter({
   onRead: (id: string) => Promise<void>;
 }) {
   const tr = lang(locale);
-  const alerts = jobs.filter((j) => j.alert === 'unread');
+  const rounds = new Map<string, Job[]>();
+  for (const job of jobs) {
+    if (job.alert !== 'unread') continue;
+    const id = job.roundId ?? job.id;
+    const batches = rounds.get(id) ?? [];
+    batches.push(job);
+    rounds.set(id, batches);
+  }
+  const alerts = [...rounds.values()];
+  const peers = useMemo(() => comparisons(jobs), [jobs]);
   const label = tr('状态变化', '狀態變化', 'Status changes');
   const names = {
+    ...signals(locale),
     normal: tr('正常', '正常', 'Normal'),
     pending: tr('待确认', '待確認', 'Inconclusive'),
     degraded: tr('疑似降智', '疑似降智', 'Suspected degradation'),
@@ -254,46 +244,79 @@ export function AlertCenter({
   };
   if (!alerts.length) return null;
   return (
-    <details className="lab-alerts" open>
+    <details className="lab-alerts">
       <summary>
         <span role="status">
           <Bell size={15} /> {label} · {alerts.length}
         </span>
       </summary>
       <div>
-        {alerts.map((j) => (
-          <div className="alert-row" key={j.id}>
-            <div>
-              <strong>{new Date(j.finishedAt || j.createdAt).toLocaleString(locale)}</strong>
-              {j.results
-                .filter((r) =>
-                  j.changes
-                    ? j.changes.some((c) => c.resultId === r.id)
-                    : ['degraded', 'failed'].includes(r.verdict?.automatic ?? ''),
-                )
-                .map((r) => {
-                  const change = j.changes?.find((c) => c.resultId === r.id);
-                  const recovered = change?.to === 'normal';
-                  return (
-                    <p key={r.id} className={recovered ? 'recovered' : ''}>
-                      {!recovered && <WarningCircle size={14} />}{' '}
-                      {r.target.accountName || r.target.account} · {r.target.model} ·{' '}
-                      {change?.from && names[change.from] + ' → '}
-                      {recovered
-                        ? tr('已恢复正常', '已恢復正常', 'Recovered')
-                        : names[change?.to ?? r.verdict!.automatic]}
-                      {r.verdict?.override &&
-                        tr('（已人工改判）', '（已人工改判）', ' (overridden)')}
-                    </p>
-                  );
-                })}
-              {j.error && <p>{j.error}</p>}
+        {alerts.map((batches) => {
+          const [first] = batches;
+          const groups = new Set(
+            batches.flatMap((j) =>
+              j.results.flatMap((r) => {
+                const group = peers.get(r);
+                return group?.broad &&
+                  r.verdict?.automatic === 'degraded' &&
+                  (!j.changes || j.changes.some((c) => c.resultId === r.id))
+                  ? [group]
+                  : [];
+              }),
+            ),
+          );
+          return (
+            <div className="alert-row" key={first.roundId ?? first.id}>
+              <div>
+                <strong>
+                  {new Date(first.finishedAt || first.createdAt).toLocaleString(locale)}
+                </strong>
+                {[...groups].map((g, i) => (
+                  <p key={i}>
+                    {g.model} · <ComparisonNote group={g} locale={locale} />
+                  </p>
+                ))}
+                {batches.map((j) => (
+                  <div key={j.id}>
+                    {j.results
+                      .filter((r) => !(r.verdict?.automatic === 'degraded' && peers.get(r)?.broad))
+                      .filter((r) =>
+                        j.changes
+                          ? j.changes.some((c) => c.resultId === r.id)
+                          : ['degraded', 'failed'].includes(r.verdict?.automatic ?? ''),
+                      )
+                      .map((r) => {
+                        const change = j.changes?.find((c) => c.resultId === r.id);
+                        const recovered = change?.to === 'normal';
+                        return (
+                          <p key={r.id} className={recovered ? 'recovered' : ''}>
+                            {!recovered && <WarningCircle size={14} />}{' '}
+                            {r.target.accountName || r.target.account} · {r.target.model} ·{' '}
+                            {change?.from && names[change.from] + ' → '}
+                            {recovered
+                              ? tr('已恢复正常', '已恢復正常', 'Recovered')
+                              : names[change?.to ?? r.verdict!.automatic]}
+                            {r.verdict?.override &&
+                              tr('（已人工改判）', '（已人工改判）', ' (overridden)')}
+                          </p>
+                        );
+                      })}
+                    {j.error && <p>{j.error}</p>}
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={async () => {
+                  for (const job of batches) await onRead(job.id);
+                }}
+              >
+                {tr('标为已读', '標為已讀', 'Mark read')}
+              </button>
             </div>
-            <button type="button" className="secondary-button" onClick={() => void onRead(j.id)}>
-              {tr('标为已读', '標為已讀', 'Mark read')}
-            </button>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </details>
   );

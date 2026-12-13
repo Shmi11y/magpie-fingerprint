@@ -281,7 +281,7 @@ export function AppMenu({
               </div>
             )}
           </div>,
-          document.body,
+          root.current?.closest('dialog') ?? document.body,
         )}
     </div>
   );

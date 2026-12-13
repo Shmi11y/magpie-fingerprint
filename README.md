@@ -35,37 +35,57 @@ Open **Fingerprint** in the sidebar, or choose **Fingerprint** from a provider's
 
 ## Automatic tests
 
+Choose models and account exclusions in **Targets**, set intervals, limits and rechecks in **Schedule settings**, and toggle in-app alerts in **Notifications**. The saved schedule shows its status, coverage and next run.
+
 If you have a Codex account, **Automatic tests** selects Codex by default. Otherwise, choose a provider first. No models are selected on initial setup. Switching providers keeps selected models visible. Click × to remove a model.
 
-Review the account and request counts, set an interval and click **Save and start first round**. Each account and model pair uses three requests. The service queues batches of up to 24 pairs and continues while the page is closed. An overdue monitor runs once on service restart.
+New schedules default to five hours (300 minutes). Existing intervals are preserved. Review the account and request counts, set an interval and click **Save and start first round**. Each account and model pair uses three requests. The service queues batches of up to 24 pairs and continues while the page is closed. An overdue monitor runs once on service restart.
 
 Each round includes new cached accounts for configured providers. Select models for new providers. Pausing stops subsequent batches. Cancel the current batch separately. At 200 batches only the oldest automatic monitoring records rotate. If other history fills the available space, clear some manually.
 
 The monitor supports overnight windows in local time, up to 50% additional random delay and a daily cap. Equal times allow the entire day. Zero means unlimited. Each round counts once before dispatch, including Run now, failed or cancelled rounds, even across multiple batches. The count survives pauses, edits, history clearing and restarts. Manual tests are independent of these limits.
 
-Model selections, intervals and limits persist as a local draft until you save. You can exclude accounts from automatic tests and set a result lifetime in hours. Zero disables expiry. Optional rechecks are off by default. An automatic round can recheck newly suspected pairs once after five minutes, within the daily cap and time window. An earlier regular run takes precedence.
+Model selections, intervals and limits persist as a local draft until you save. You can exclude accounts from automatic tests and set a result lifetime in hours. Zero disables expiry. Optional rechecks are off by default. An automatic round can recheck newly suspected pairs and substantial baseline drops once after five minutes, within the daily cap and time window. An earlier regular run takes precedence.
 
 In-app alerts report new failures, suspected degradation and recovery per account and model. The first monitored run also reports existing issues. Unread alerts persist with history. Repeated anomalies are indicators, not proof of a model change.
 
 ## Manual test
 
-Open **Manual test** below **Automatic tests**. The provider menu in Magpie opens this page directly. The layout matches **Automatic tests**, with Codex selected by default when available. Choose an account, then search for a model and select it. Switch accounts to add the same model again. Check the selected pairs and request estimate before starting. Choose Automatic routing to use the gateway's default route. Each selected pair sends three requests and uses the corresponding quota.
+**All accounts** is the default mode. Select a provider (Codex when available), a model and reasoning effort. Review the estimate and click **Test all accounts** to test every cached subscription account for that provider. Each account uses three requests. The service runs up to 24 accounts per batch and can continue after the page closes. Cancel the running batch to stop the rest. History records each batch separately.
+
+Choose **Schedule** to reuse the model, effort, API, service tier, strictness, parallelism and timeout. A manual run is optional. The default timeout can grow with batch size up to 900 seconds. Temporary headers are never saved. Set an interval in hours or minutes, defaulting to five hours. The first round runs after one interval within the permitted hours. Every round refreshes the account list.
+
+Confirming replacement overwrites the single schedule and draft, clears exclusions for the selected provider and preserves time windows, limits, jitter, rechecks, alerts and daily usage. Change exclusions under **Automatic tests**.
+
+Use **Selected accounts** for individual pairs. Choose a provider and model, select an account, then click **Add pair**. Switch accounts to add another pair. You can also enter an account manually or use the gateway’s automatic routing.
 
 ## History
+
+Filter by date, provider, account or model, and per-run verdict. Expand a record to see the first matching pair. **More actions** contains backup, restore and clear history. Reset filters before clearing all records.
 
 Local backup keeps one snapshot of your saved schedule and detection history, including account identifiers and manual labels. Clearing history leaves this snapshot intact. Restore adds only missing records and replaces the schedule with a paused copy if present. It preserves the daily round count.
 
 Configure recurring tests in **Automatic tests**. Legacy custom schedules remain on disk and no longer run. Once the active batch finishes, **Clear history** removes all records and keeps monitor settings. Temporary custom headers apply to manual runs only.
 
-## Account status
+## Overview
 
-This is the default landing page. Retest the displayed account and model directly, or expand the row to choose another monitored model. Retest issues covers only suspected and failed pairs in the current filtered list. Keep the page open for successive batches of 24. Quick tests use default options and consume model quota independently of the automatic schedule.
+### Combined assessment
 
-**Account status** opens with a compact list of Codex accounts and status counts when a Codex account is available. Otherwise, choose a provider first. Changing the provider on this page leaves your automatic tests unchanged. Suspected degradation and failures appear first.
+The dashboard compares the latest observation with up to 30 days of retained evidence for the same account, model, reference snapshot, SDK, effective API, effort, service tier and strictness. Runs with custom header values cannot be compared across batches. Cancelled or interrupted jobs and manually labelled historical results are excluded.
+
+- Two consecutive deviations toward the same alternative strengthen suspicion. Different alternatives or a relapse during recovery indicate instability. One normal result starts recovery and two consecutive normal results confirm it.
+- The baseline uses the median target probability of at least five previous normal checks over seven days, falling back to 30 days. An inconclusive scored run at least 30 percentage points below this baseline warrants review.
+- Group shift means at least three deviations among at least two thirds of comparable accounts in one round. Only definite per-run matches and suspected deviations count. Scheduled batches share a round identifier. Targeted retries are excluded. Legacy jobs are compared within each batch.
+
+These heuristics flag fingerprint changes. They cannot establish capability loss. Expand a row for the evidence and use the model filter to isolate one model.
+
+Overview is the default landing page. Select an account to replace the attention list with its details on wide screens or open a drawer on smaller ones. The **Review** label covers baseline deviations and group shifts. Details show the specific reason. Retest the displayed account and model directly, or expand the row to choose another monitored model. Retest issues includes suspected, unstable, recovering, shifted and failed pairs in the current filtered list. Keep the page open for successive batches of 24. Quick tests use default options and consume model quota independently of the automatic schedule.
+
+**Overview** opens with a compact list of Codex accounts and status counts when a Codex account is available. Otherwise, choose a provider first. Changing the provider on this page leaves your automatic tests unchanged. Suspected degradation and failures appear first.
 
 The account status and sampling views draw on [Magpie Fingerprint Lab](https://github.com/2010384626/Magpie-Fingerprint-Lab). Search by account or model, or select **Issues only**. Expand an account to switch models, edit a verdict or view trends for 24 hours, 7 days, 30 days or all history. Bar heights encode target probabilities and colors reflect verdicts including manual overrides. Click a bar to inspect the run. The hourly chart counts suspected degradation. Sample histograms use the largest number observed so far in each reply and do not affect scoring.
 
-**Account status** shows the latest run for each pinned account and model. With three valid samples and an exact reference match, the target must rank first at 75% or higher to be marked **Normal**. The plugin marks **Suspected degradation** if the target is at or below 10% and another candidate leads at 80% or higher. These percentages come from the fingerprint reference bank. Weaker evidence is inconclusive, and sampling or routing errors are shown as failures.
+**History** preserves the original per-run verdicts. With three valid samples and an exact reference match, the target must rank first at 75% or higher to be marked **Normal**. The plugin marks **Suspected degradation** if the target is at or below 10% and another candidate leads at 80% or higher. These percentages come from the fingerprint reference bank. Weaker evidence is inconclusive, and sampling or routing errors are shown as failures.
 
 Edit the verdict on the account page or in the result details. A manual override applies to that run and can be reset. History and JSON exports retain the original automatic verdict and evidence. The override workflow is inspired by [gateway-ops](https://github.com/guliansheng/gateway-ops#分组降智测试).
 

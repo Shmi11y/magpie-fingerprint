@@ -34,18 +34,19 @@ import type {
   Model,
   Preset,
   RunConfig,
-  RunRequest,
   Target,
   TargetResult,
   Updates,
 } from '../src/types';
-import { MAX_TARGETS } from '../src/types';
+import { MAX_TARGETS, type RunSettings } from '../src/types';
+import { defaultSettings, commonEfforts } from '../src/run-settings';
+import { EffortField, SamplingOptions, ConvertPlan } from './run-options';
 import { resolveAccount } from '../src/accounts';
 import { parseRequestHeaders } from '../src/request-headers';
 import { headerPresets, presetHeaderText } from '../src/header-presets';
 import { embedded, subscribeTheme } from './magpie';
 import { AppMenu } from './AppMenu';
-import { ModelPicker, ProviderPicker, resolveProvider } from './provider-picker';
+import { ProviderPicker, resolveProvider } from './provider-picker';
 import { ACCOUNT_MONITOR_ID } from '../src/types';
 import { MonitorSettings, type MonitorAction } from './monitor-settings';
 import { AccountVerdicts, VerdictBadge, VerdictEditor, VerdictEvidence } from './account-verdict';
@@ -84,9 +85,6 @@ type Text = {
   start: string;
   cancel: string;
   account: string;
-  protocol: string;
-  effort: string;
-  tier: string;
   targetParallel: string;
   sampleParallel: string;
   deadline: string;
@@ -113,10 +111,7 @@ const zh: Text = {
   start: '开始检测',
   cancel: '取消任务',
   account: '账号',
-  protocol: '协议',
-  effort: '推理强度',
-  tier: '服务等级',
-  targetParallel: '模型并行',
+  targetParallel: '目标并行',
   sampleParallel: '样本并行',
   deadline: '超时（秒）',
   live: '实时进度',
@@ -142,10 +137,7 @@ const zhHant: Text = {
   start: '開始檢測',
   cancel: '取消任務',
   account: '帳號',
-  protocol: '協定',
-  effort: '推理強度',
-  tier: '服務等級',
-  targetParallel: '模型並行',
+  targetParallel: '目標並行',
   sampleParallel: '樣本並行',
   deadline: '逾時（秒）',
   live: '即時進度',
@@ -171,10 +163,7 @@ const en: Text = {
   start: 'Start detection',
   cancel: 'Cancel job',
   account: 'Account',
-  protocol: 'Protocol',
-  effort: 'Reasoning effort',
-  tier: 'Service tier',
-  targetParallel: 'Model parallelism',
+  targetParallel: 'Parallel targets',
   sampleParallel: 'Sample parallelism',
   deadline: 'Deadline (sec)',
   live: 'Live progress',
@@ -253,6 +242,10 @@ function App() {
   const [clearingHistory, setClearingHistory] = useState(false);
   const historyRevision = useRef(-1);
   const updatesEpoch = useRef(0);
+  const [scope, setScope] = useState<'all' | 'pairs'>('all');
+  const [converting, setConverting] = useState(false);
+  const tr = (cn: string, tw: string, en: string) => localize(t, cn, tw, en);
+  const [manualModel, setManualModel] = useState('');
   const [manualProvider, setProvider] = useState('');
   const [selected, setSelected] = useState<Target[]>([]);
   const [accountChoice, setAccountChoice] = useState('');
@@ -267,15 +260,7 @@ function App() {
       return { headers: {}, error: error instanceof Error ? error.message : String(error) };
     }
   }, [headerText]);
-  const [config, setConfig] = useState({
-    api: 'auto',
-    effort: '',
-    serviceTier: 'default',
-    strict: false,
-    targetParallel: 2,
-    sampleParallel: 3,
-    deadlineSeconds: 300,
-  } as any);
+  const [config, setConfig] = useState<RunSettings>(defaultSettings);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [monitorRunning, setMonitorRunning] = useState(false);
@@ -376,6 +361,10 @@ function App() {
     const running = jobs.find((j) => !terminal(j.state));
     setJob((current) => {
       if (!current || (running && running.id !== current.id)) return running || null;
+      if (current.batch && current.roundId) {
+        const latest = jobs.find((j) => j.roundId === current.roundId);
+        if (latest?.batch && latest.batch.index > current.batch.index) return latest;
+      }
       const updated = jobs.find((j) => j.id === current.id);
       return updated ? (terminal(updated.state) ? updated : current) : null;
     });
@@ -484,6 +473,7 @@ function App() {
     models.find((m) => m.provider.toLowerCase() === 'codex')?.provider ||
     '';
   const providerModels = models.filter((m) => provider === 'all' || m.provider === provider);
+  const chosenModel = providerModels.some((m) => m.id === manualModel) ? manualModel : '';
   const providerAccounts = boot?.accounts.filter((account) => account.provider === provider) ?? [];
   const defaultAccount = localize(t, '自动路由', '自動路由', 'Automatic routing');
   const accountText = accountChoice === 'manual' ? manualAccount.trim() : accountChoice.slice(3);
@@ -492,14 +482,20 @@ function App() {
     : undefined;
   const account = matchedAccount?.id ?? accountText;
   const accountReady = accountChoice !== 'manual' || Boolean(account);
-  const selectedModels = models.filter((m) => selected.some((target) => target.model === m.id));
+  const allAccounts = scope === 'all' && provider !== 'all' && providerAccounts.length > 0;
+  const selectedModels = models.filter((m) =>
+    allAccounts || !selected.length
+      ? m.id === chosenModel
+      : selected.some((target) => target.model === m.id),
+  );
   const modelNames = new Map(models.map(({ id, name }) => [id, name]));
-  const effortChoices =
-    selectedModels[0]?.efforts.filter((effort) =>
-      selectedModels.every((model) => model.efforts.includes(effort)),
-    ) || [];
+  const effortChoices = commonEfforts(selectedModels);
   const effort = effortChoices.includes(config.effort) ? config.effort : '';
-  const estimate = selected.length * 3;
+  const targetCount = allAccounts ? (chosenModel ? providerAccounts.length : 0) : selected.length;
+  const estimate = targetCount * 3;
+  useEffect(() => {
+    setConverting(false);
+  }, [provider, chosenModel, allAccounts, monitor?.savedAt]);
   const selectedKeys = new Set(selected.map(targetKey));
   const addTarget = (model: string) => {
     const target: Target = {
@@ -513,28 +509,26 @@ function App() {
       return [...current, target];
     });
   };
-  const setField = (k: string, v: any) => setConfig((c: any) => ({ ...c, [k]: v }));
-  const runConfig: RunConfig = {
-    targets: selected,
-    api: config.api,
-    effort,
-    serviceTier: config.serviceTier,
-    strict: config.strict,
-    targetParallel: Number(config.targetParallel),
-    sampleParallel: Number(config.sampleParallel),
-    deadlineSeconds: Number(config.deadlineSeconds),
-  };
+  const setField = (k: 'targetParallel' | 'sampleParallel' | 'deadlineSeconds', v: string) =>
+    setConfig((c) => ({ ...c, [k]: v === '' ? NaN : Number(v) }));
+  const settings: RunSettings = { ...config, effort };
   const start = async () => {
-    if (!selected.length || starting || monitorRunning || headerConfig.error) return;
+    if (!targetCount || quickBusy || !configValid || headerConfig.error) return;
     setStarting(true);
     setError('');
     updatesEpoch.current++;
-    const cfg: RunRequest = {
-      ...runConfig,
+    const cfg = {
+      ...(allAccounts
+        ? { model: chosenModel, settings, count: targetCount }
+        : { ...settings, targets: selected }),
       ...(Object.keys(headerConfig.headers).length ? { headers: headerConfig.headers } : {}),
     };
     try {
-      const j = await api<Job>('api/jobs', { method: 'POST', body: JSON.stringify(cfg) });
+      const j = await api<Job>(allAccounts ? 'api/jobs?scope=all' : 'api/jobs', {
+        method: 'POST',
+        body: JSON.stringify(cfg),
+      });
+      setConverting(false);
       setHeaderText('');
       setHeaderPresetId('');
       setJob(j);
@@ -572,16 +566,14 @@ function App() {
           setBatchProgress(localize(t, '批次', '批次', 'Batch') + ' ' + (i + 1) + '/' + count);
         const config: RunConfig = {
           targets: batch,
-          api: 'auto',
-          serviceTier: 'default',
-          effort: '',
-          strict: false,
-          targetParallel: 2,
-          sampleParallel: 3,
+          ...defaultSettings,
           deadlineSeconds: Math.min(900, Math.max(300, Math.ceil(batch.length / 2) * 75)),
         };
         updatesEpoch.current++;
-        let j = await api<Job>('api/jobs', { method: 'POST', body: JSON.stringify(config) });
+        let j = await api<Job>('api/jobs?targeted=1', {
+          method: 'POST',
+          body: JSON.stringify(config),
+        });
         updatesEpoch.current++;
         setJob(j);
         setHistory((h) => [j, ...h.filter((x) => x.id !== j.id)]);
@@ -701,6 +693,10 @@ function App() {
         body: JSON.stringify(action),
       });
       setMonitor(item);
+      if (action.action === 'convert') {
+        setConverting(false);
+        setSection('detect');
+      }
       setScheduleRefresh((v) => v + 1);
       return true;
     } catch (e) {
@@ -713,7 +709,7 @@ function App() {
   const titles = {
     detect: localize(t, '自动检测', '自動檢測', 'Automatic tests'),
     manual: localize(t, '手动检测', '手動檢測', 'Manual test'),
-    accounts: localize(t, '账号状态', '帳號狀態', 'Account status'),
+    accounts: localize(t, '总览', '總覽', 'Overview'),
     history: t.history,
     about: t.about,
   };
@@ -845,18 +841,42 @@ function App() {
         {(section === 'detect' || section === 'manual' || section === 'accounts') && (
           <header className="lab-flex lab-heading">
             <h1>{titles[section]}</h1>
-            <small>
-              {boot?.bank?.modelCount != null
-                ? localize(t, '参考库', '參考庫', 'Reference') +
-                  ' · ' +
-                  boot.bank.modelCount +
-                  ' ' +
-                  localize(t, '个模型', '個模型', 'models')
-                : ''}
-            </small>
+            {section === 'accounts' ? (
+              <button className="plan-link" onClick={() => setSection('detect')}>
+                <i className={monitor?.nextRunAt != null ? 'active' : ''} />
+                {monitorRunning
+                  ? t.running
+                  : monitor?.nextRunAt != null
+                    ? localize(t, '自动监测中', '自動監測中', 'Monitoring') +
+                      ' · ' +
+                      localize(t, '下次 ', '下次 ', 'Next ') +
+                      new Date(
+                        Math.min(monitor.nextRunAt, monitor.recheck?.at ?? Infinity),
+                      ).toLocaleString(t.locale, {
+                        month: '2-digit',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : monitor
+                      ? localize(t, '自动检测已暂停', '自動檢測已暫停', 'Paused')
+                      : localize(t, '设置自动检测', '設定自動檢測', 'Set up monitoring')}{' '}
+                ›
+              </button>
+            ) : (
+              <small>
+                {boot?.bank?.modelCount != null
+                  ? localize(t, '参考库', '參考庫', 'Reference') +
+                    ' · ' +
+                    boot.bank.modelCount +
+                    ' ' +
+                    localize(t, '个模型', '個模型', 'models')
+                  : ''}
+              </small>
+            )}
           </header>
         )}
-        <AlertCenter jobs={history} locale={t.locale} onRead={markRead} />
+
         {error && (
           <div className="notice error" role="alert">
             <WarningCircle size={18} />
@@ -918,7 +938,88 @@ function App() {
             onVerdict={changeVerdict}
           />
         ) : section === 'about' ? (
-          <About t={t} version={boot?.version ?? buildVersion} />
+          <div className="about-workspace">
+            <About t={t} version={boot?.version ?? buildVersion} />{' '}
+            <div className="reference-footer">
+              <Database size={16} aria-hidden="true" />
+              <div className="bank-tools">
+                {boot?.bank ? (
+                  <span title={boot.bank.builtAt}>
+                    {localize(t, '参考库', '參考庫', 'Reference bank')} ·{' '}
+                    {boot.bank.modelCount ?? '—'} {localize(t, '个模型', '個模型', 'models')}
+                  </span>
+                ) : (
+                  <span>
+                    {boot?.bankStatus.state === 'cached'
+                      ? localize(t, '参考库已缓存', '參考庫已快取', 'Reference data cached')
+                      : localize(t, '参考库未加载', '參考庫尚未載入', 'Reference data not loaded')}
+                  </span>
+                )}
+                {boot && !boot.demo && (
+                  <button
+                    className="ghost-button bank-download"
+                    type="button"
+                    onClick={() => void checkBank(true)}
+                    disabled={checkingBank || starting}
+                  >
+                    {checkingBank ? (
+                      <CircleNotch size={14} className="spin" />
+                    ) : (
+                      <ArrowClockwise size={14} />
+                    )}
+                    {boot.localBank
+                      ? checkingBank
+                        ? localize(t, '正在读取…', '正在讀取…', 'Loading…')
+                        : localize(t, '重新读取参考库', '重新讀取參考庫', 'Reload reference data')
+                      : checkingBank
+                        ? localize(t, '正在检查…', '正在檢查…', 'Checking…')
+                        : localize(t, '检查更新', '檢查更新', 'Check for updates')}
+                  </button>
+                )}
+                {!checkingBank && boot?.bankUpdate?.state === 'updated' && (
+                  <span role="status">
+                    {localize(t, '参考库已更新', '參考庫已更新', 'Reference data updated')}
+                  </span>
+                )}
+                {!checkingBank && boot?.bankUpdate?.state === 'current' && (
+                  <span role="status">
+                    {localize(t, '参考库已是最新', '參考庫已是最新', 'Reference data is current')}
+                  </span>
+                )}
+                {!checkingBank && boot?.bankUpdate?.state === 'failed' && (
+                  <span className="bank-error" role="status" title={boot.bankUpdate.error}>
+                    {localize(
+                      t,
+                      boot.bank
+                        ? '检查失败，继续使用当前参考库。'
+                        : '参考库检查或下载失败，请重试。',
+                      boot.bank
+                        ? '檢查失敗，繼續使用目前參考庫。'
+                        : '參考庫檢查或下載失敗，請重試。',
+                      boot.bank
+                        ? 'Update check failed. The current reference data remains active.'
+                        : 'Reference data check or download failed. Please retry.',
+                    )}
+                  </span>
+                )}
+                {boot?.bankError && (
+                  <span className="bank-error" role="alert">
+                    {boot.bankError}
+                  </span>
+                )}
+              </div>
+            </div>
+            {boot && !boot.demo && !boot.localBank && (
+              <p className="source-note">
+                {localize(
+                  t,
+                  '默认参考源：lm.ikale.io，备用 cdn.jsdmirror.com。打开插件后会自动检查更新，发现新版本会后台更新；来源站点会看到 IP，不接收凭证、提示词或模型回答。',
+                  '預設參考來源：lm.ikale.io，備用 cdn.jsdmirror.com。打開插件後會自動檢查更新，發現新版本會在背景更新；來源網站會看到 IP，不接收憑證、提示詞或模型回答。',
+                  'Default reference sources: lm.ikale.io, with cdn.jsdmirror.com as fallback. The plugin checks for updates when opened and updates the cache when a new snapshot is available; these hosts see your IP, but receive no credentials, prompts or replies.',
+                )}
+              </p>
+            )}
+          </div>
         ) : section === 'accounts' ? (
           boot && (
             <>
@@ -936,6 +1037,7 @@ function App() {
                 </div>
               )}
               <AccountVerdicts
+                alerts={<AlertCenter jobs={history} locale={t.locale} onRead={markRead} />}
                 key={statusProvider}
                 busy={quickBusy}
                 onTest={quickTest}
@@ -959,14 +1061,45 @@ function App() {
             <section className="list monitor-settings">
               <header className="monitor-header">
                 <div>
-                  <h2>{localize(t, '单次检测', '單次檢測', 'One-time test')}</h2>
+                  <div
+                    className="test-scope"
+                    role="group"
+                    aria-label={tr('检测范围', '檢測範圍', 'Test scope')}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={allAccounts}
+                      disabled={!providerAccounts.length || provider === 'all'}
+                      onClick={() => setScope('all')}
+                    >
+                      {tr('全部账号', '全部帳號', 'All accounts')}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={!allAccounts}
+                      onClick={() => setScope('pairs')}
+                    >
+                      {tr('指定账号', '指定帳號', 'Selected accounts')}
+                    </button>
+                  </div>
                   <p role="status">
-                    {localize(
-                      t,
-                      `已选 ${selected.length} / ${MAX_TARGETS} 个组合`,
-                      `已選 ${selected.length} / ${MAX_TARGETS} 個組合`,
-                      `${selected.length} / ${MAX_TARGETS} targets selected`,
-                    )}
+                    {allAccounts
+                      ? provider +
+                        ' · ' +
+                        providerAccounts.length +
+                        ' ' +
+                        tr('个账号', '個帳號', 'accounts') +
+                        (targetCount > MAX_TARGETS
+                          ? ' · ' +
+                            Math.ceil(targetCount / MAX_TARGETS) +
+                            tr(' 批', ' 批', ' batches')
+                          : '')
+                      : localize(
+                          t,
+                          `已选 ${selected.length} / ${MAX_TARGETS} 个组合`,
+                          `已選 ${selected.length} / ${MAX_TARGETS} 個組合`,
+                          `${selected.length} / ${MAX_TARGETS} targets selected`,
+                        )}
                   </p>
                 </div>
                 <div className="monitor-actions">
@@ -986,7 +1119,7 @@ function App() {
                       <CaretDown size={14} aria-hidden="true" />
                     </button>
                   )}
-                  {selected.length > 0 && (
+                  {!allAccounts && selected.length > 0 && (
                     <button
                       className="secondary-button"
                       type="button"
@@ -998,21 +1131,21 @@ function App() {
                 </div>
               </header>
               <div className="monitor-setup manual-setup">
-                <p className="muted-line">
-                  {localize(
-                    t,
-                    '选择账号，再添加模型。切换账号后可添加同一模型进行对照。',
-                    '選擇帳號，再加入模型。切換帳號後可加入同一模型進行對照。',
-                    'Choose an account, then add a model. Switch accounts to compare the same model.',
-                  )}
-                </p>
-                <div className="monitor-models manual-models">
+                <div
+                  className={
+                    allAccounts
+                      ? 'monitor-models manual-models all-models'
+                      : 'monitor-models manual-models'
+                  }
+                >
                   <ProviderPicker
                     accounts={boot?.accounts ?? []}
                     manualModels={models}
                     locale={t.locale}
                     value={provider}
                     onChange={(value) => {
+                      setManualModel('');
+                      if (value === 'all') setScope('pairs');
                       setProvider(value);
                       setAccountChoice('');
                       setManualAccount('');
@@ -1021,60 +1154,115 @@ function App() {
                   {provider && (
                     <>
                       <div className="catalog-field">
-                        <span>{t.account}</span>
+                        <span>{localize(t, '检测模型', '檢測模型', 'Model')}</span>
                         <AppMenu
-                          label={t.account}
-                          value={accountChoice}
-                          disabled={provider === 'all'}
-                          options={[
-                            { value: '', label: defaultAccount },
-                            ...providerAccounts.map((a) => ({
-                              value: `id:${a.id}`,
-                              label: targetAccountLabel(t, a.id, a.name),
-                            })),
-                            {
-                              value: 'manual',
-                              label: localize(
-                                t,
-                                '手动输入账号',
-                                '手動輸入帳號',
-                                'Enter account manually',
-                              ),
-                            },
-                          ]}
-                          onChange={setAccountChoice}
+                          label={localize(t, '检测模型', '檢測模型', 'Model')}
+                          value={chosenModel}
+                          placeholder={localize(t, '选择模型', '選擇模型', 'Choose model')}
+                          options={providerModels.map((m) => ({
+                            value: m.id,
+                            label: m.name,
+                            detail: m.id,
+                          }))}
+                          onChange={setManualModel}
+                          search={{
+                            placeholder: localize(t, '搜索模型', '搜尋模型', 'Search models'),
+                            empty: localize(t, '无匹配模型', '無符合模型', 'No matches'),
+                          }}
                         />
                       </div>
-                      {accountChoice === 'manual' && (
-                        <label className="catalog-field">
-                          <span>
-                            {localize(t, '账号 ID 或名称', '帳號 ID 或名稱', 'Account ID or name')}
-                          </span>
-                          <input
-                            value={manualAccount}
-                            maxLength={256}
-                            onChange={(e) => setManualAccount(e.target.value)}
-                          />
-                        </label>
-                      )}
-                      <ModelPicker
-                        models={providerModels}
-                        locale={t.locale}
-                        label={localize(t, '检测模型', '檢測模型', 'Models')}
-                        selected={(model) => selectedKeys.has(targetKey({ model, account }))}
-                        disabledReason={
-                          !accountReady
-                            ? localize(t, '请先输入账号', '請先輸入帳號', 'Enter an account first')
-                            : selected.length >= MAX_TARGETS
+                      {allAccounts ? (
+                        <EffortField
+                          value={effort}
+                          choices={effortChoices}
+                          locale={t.locale}
+                          onChange={(value) => setConfig((c) => ({ ...c, effort: value }))}
+                        />
+                      ) : (
+                        <>
+                          <div className="catalog-field">
+                            <span>{t.account}</span>
+                            <AppMenu
+                              label={t.account}
+                              value={accountChoice}
+                              disabled={!chosenModel || provider === 'all'}
+                              options={[
+                                { value: '', label: defaultAccount },
+                                ...providerAccounts.map((a) => ({
+                                  value: `id:${a.id}`,
+                                  label: targetAccountLabel(t, a.id, a.name),
+                                })),
+                                {
+                                  value: 'manual',
+                                  label: localize(
+                                    t,
+                                    '手动输入账号',
+                                    '手動輸入帳號',
+                                    'Enter account manually',
+                                  ),
+                                },
+                              ]}
+                              onChange={setAccountChoice}
+                              search={
+                                providerAccounts.length > 6
+                                  ? {
+                                      placeholder: localize(
+                                        t,
+                                        '搜索账号',
+                                        '搜尋帳號',
+                                        'Search accounts',
+                                      ),
+                                      empty: localize(
+                                        t,
+                                        '无匹配账号',
+                                        '無符合帳號',
+                                        'No matching accounts',
+                                      ),
+                                    }
+                                  : undefined
+                              }
+                            />
+                          </div>
+                          {accountChoice === 'manual' && (
+                            <label className="catalog-field">
+                              <span>
+                                {localize(
+                                  t,
+                                  '账号 ID 或名称',
+                                  '帳號 ID 或名稱',
+                                  'Account ID or name',
+                                )}
+                              </span>
+                              <input
+                                value={manualAccount}
+                                maxLength={256}
+                                onChange={(e) => setManualAccount(e.target.value)}
+                              />
+                            </label>
+                          )}
+                          <button
+                            type="button"
+                            className="secondary-button add-pair"
+                            disabled={
+                              !chosenModel ||
+                              !accountReady ||
+                              selected.length >= MAX_TARGETS ||
+                              selectedKeys.has(targetKey({ model: chosenModel, account }))
+                            }
+                            onClick={() => addTarget(chosenModel)}
+                          >
+                            {selected.length >= MAX_TARGETS
                               ? localize(t, '本批已满', '本批已滿', 'Batch full')
-                              : undefined
-                        }
-                        onAdd={addTarget}
-                      />
+                              : selectedKeys.has(targetKey({ model: chosenModel, account }))
+                                ? localize(t, '已添加', '已加入', 'Added')
+                                : localize(t, '＋ 添加组合', '＋ 加入組合', '＋ Add pair')}
+                          </button>
+                        </>
+                      )}
                     </>
                   )}
                 </div>
-                {selected.length > 0 && (
+                {!allAccounts && selected.length > 0 && (
                   <div
                     className="monitor-selected"
                     role="group"
@@ -1105,61 +1293,6 @@ function App() {
                     })}
                   </div>
                 )}
-                <div className="policy-grid">
-                  <div className="catalog-field">
-                    <span>{t.protocol}</span>
-                    <AppMenu
-                      label={t.protocol}
-                      value={config.api}
-                      options={[
-                        { value: 'auto', label: 'Auto' },
-                        { value: 'chat_completions', label: 'chat_completions' },
-                        { value: 'responses', label: 'responses' },
-                        { value: 'messages', label: 'messages' },
-                      ]}
-                      onChange={(value) => setField('api', value)}
-                    />
-                  </div>
-                  <div className="catalog-field">
-                    <span>{t.effort}</span>
-                    <AppMenu
-                      label={t.effort}
-                      value={effort}
-                      options={[
-                        { value: '', label: 'Default' },
-                        ...effortChoices.map((value) => ({ value, label: value })),
-                      ]}
-                      onChange={(value) => setField('effort', value)}
-                    />
-                  </div>
-                  <div className="catalog-field">
-                    <span>{t.tier}</span>
-                    <AppMenu
-                      label={t.tier}
-                      value={config.serviceTier}
-                      options={[
-                        { value: 'default', label: 'Default' },
-                        { value: 'flex', label: 'Flex' },
-                        { value: 'fast', label: 'Fast' },
-                        { value: 'ultrafast', label: 'Ultra-fast' },
-                      ]}
-                      onChange={(value) => setField('serviceTier', value)}
-                    />
-                  </div>
-                </div>
-                <label className="policy-alert">
-                  <input
-                    type="checkbox"
-                    checked={config.strict}
-                    onChange={(event) => setField('strict', event.target.checked)}
-                  />
-                  {localize(
-                    t,
-                    '仅接受完整的 3 条采样',
-                    '僅接受完整的 3 條取樣',
-                    'Require all three samples',
-                  )}
-                </label>
                 <details className="config-panel">
                   <summary>
                     {localize(t, '高级设置', '進階設定', 'Advanced settings')}
@@ -1170,6 +1303,17 @@ function App() {
                       </span>
                     ) : null}
                   </summary>
+                  {!allAccounts && (
+                    <div className="policy-grid">
+                      <EffortField
+                        value={effort}
+                        choices={effortChoices}
+                        locale={t.locale}
+                        onChange={(value) => setConfig((c) => ({ ...c, effort: value }))}
+                      />
+                    </div>
+                  )}
+                  <SamplingOptions settings={config} locale={t.locale} onChange={setConfig} />
                   <div className="advanced" id="run-advanced">
                     <label>
                       {localize(t, '客户端标识预设', '用戶端識別預設', 'Client identity preset')}
@@ -1282,7 +1426,7 @@ function App() {
                           min="1"
                           max="3"
                           aria-invalid={!integerInRange(config.targetParallel, 1, 3)}
-                          value={config.targetParallel}
+                          value={Number.isNaN(config.targetParallel) ? '' : config.targetParallel}
                           onChange={(e) => setField('targetParallel', e.target.value)}
                         />
                       </label>
@@ -1293,7 +1437,7 @@ function App() {
                           min="1"
                           max="3"
                           aria-invalid={!integerInRange(config.sampleParallel, 1, 3)}
-                          value={config.sampleParallel}
+                          value={Number.isNaN(config.sampleParallel) ? '' : config.sampleParallel}
                           onChange={(e) => setField('sampleParallel', e.target.value)}
                         />
                       </label>
@@ -1304,7 +1448,7 @@ function App() {
                           min="10"
                           max="900"
                           aria-invalid={!integerInRange(config.deadlineSeconds, 10, 900)}
-                          value={config.deadlineSeconds}
+                          value={Number.isNaN(config.deadlineSeconds) ? '' : config.deadlineSeconds}
                           onChange={(e) => setField('deadlineSeconds', e.target.value)}
                         />
                       </label>
@@ -1340,22 +1484,53 @@ function App() {
                       `${estimate} estimated requests`,
                     )}
                   </span>
-                  <button
-                    className="primary-button"
-                    type="button"
-                    disabled={
-                      !selected.length ||
-                      !configValid ||
-                      !!headerConfig.error ||
-                      monitorRunning ||
-                      starting ||
-                      history.some((j) => !terminal(j.state))
-                    }
-                    onClick={start}
-                  >
-                    {t.start}
-                  </button>
+                  <div className="monitor-actions">
+                    {allAccounts && (
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        disabled={!targetCount || !configValid || monitorRunning || starting}
+                        aria-expanded={converting}
+                        onClick={() => setConverting((v) => !v)}
+                      >
+                        <Timer size={16} />
+                        {tr('转为定时计划', '轉為定時計畫', 'Schedule')}
+                      </button>
+                    )}
+                    <button
+                      className="primary-button"
+                      type="button"
+                      disabled={!targetCount || !configValid || !!headerConfig.error || quickBusy}
+                      onClick={start}
+                    >
+                      {allAccounts
+                        ? tr('一键检测全部账号', '一鍵檢測全部帳號', 'Test all accounts')
+                        : t.start}
+                    </button>
+                  </div>
                 </div>
+                {allAccounts && converting && chosenModel && (
+                  <ConvertPlan
+                    key={chosenModel}
+                    locale={t.locale}
+                    monitor={monitor}
+                    model={modelNames.get(chosenModel) ?? chosenModel}
+                    provider={provider}
+                    accounts={targetCount}
+                    settings={settings}
+                    disabled={monitorRunning || starting || !configValid || !targetCount}
+                    onCancel={() => setConverting(false)}
+                    onSave={async (minutes) => {
+                      await changeMonitor({
+                        action: 'convert',
+                        models: [chosenModel],
+                        intervalMinutes: minutes,
+                        settings,
+                        base: monitor?.savedAt ?? 0,
+                      });
+                    }}
+                  />
+                )}
               </div>
             </section>
             {job && job.preset?.id !== ACCOUNT_MONITOR_ID && (
@@ -1370,85 +1545,6 @@ function App() {
                   onVerdict={(id, status) => changeVerdict(job.id, id, status)}
                 />
               </div>
-            )}
-            <div className="reference-footer">
-              <Database size={16} aria-hidden="true" />
-              <div className="bank-tools">
-                {boot?.bank ? (
-                  <span title={boot.bank.builtAt}>
-                    {localize(t, '参考库', '參考庫', 'Reference bank')} ·{' '}
-                    {boot.bank.modelCount ?? '—'} {localize(t, '个模型', '個模型', 'models')}
-                  </span>
-                ) : (
-                  <span>
-                    {boot?.bankStatus.state === 'cached'
-                      ? localize(t, '参考库已缓存', '參考庫已快取', 'Reference data cached')
-                      : localize(t, '参考库未加载', '參考庫尚未載入', 'Reference data not loaded')}
-                  </span>
-                )}
-                {boot && !boot.demo && (
-                  <button
-                    className="ghost-button bank-download"
-                    type="button"
-                    onClick={() => void checkBank(true)}
-                    disabled={checkingBank || starting}
-                  >
-                    {checkingBank ? (
-                      <CircleNotch size={14} className="spin" />
-                    ) : (
-                      <ArrowClockwise size={14} />
-                    )}
-                    {boot.localBank
-                      ? checkingBank
-                        ? localize(t, '正在读取…', '正在讀取…', 'Loading…')
-                        : localize(t, '重新读取参考库', '重新讀取參考庫', 'Reload reference data')
-                      : checkingBank
-                        ? localize(t, '正在检查…', '正在檢查…', 'Checking…')
-                        : localize(t, '检查更新', '檢查更新', 'Check for updates')}
-                  </button>
-                )}
-                {!checkingBank && boot?.bankUpdate?.state === 'updated' && (
-                  <span role="status">
-                    {localize(t, '参考库已更新', '參考庫已更新', 'Reference data updated')}
-                  </span>
-                )}
-                {!checkingBank && boot?.bankUpdate?.state === 'current' && (
-                  <span role="status">
-                    {localize(t, '参考库已是最新', '參考庫已是最新', 'Reference data is current')}
-                  </span>
-                )}
-                {!checkingBank && boot?.bankUpdate?.state === 'failed' && (
-                  <span className="bank-error" role="status" title={boot.bankUpdate.error}>
-                    {localize(
-                      t,
-                      boot.bank
-                        ? '检查失败，继续使用当前参考库。'
-                        : '参考库检查或下载失败，请重试。',
-                      boot.bank
-                        ? '檢查失敗，繼續使用目前參考庫。'
-                        : '參考庫檢查或下載失敗，請重試。',
-                      boot.bank
-                        ? 'Update check failed. The current reference data remains active.'
-                        : 'Reference data check or download failed. Please retry.',
-                    )}
-                  </span>
-                )}
-                {boot?.bankError && (
-                  <span className="bank-error" role="alert">
-                    {boot.bankError}
-                  </span>
-                )}
-              </div>
-            </div>
-            {boot && !boot.demo && !boot.localBank && (
-              <p className="source-note">
-                {localize(
-                  t,
-                  '默认参考源：lm.ikale.io，备用 cdn.jsdmirror.com。打开插件后会自动检查更新，发现新版本会后台更新；来源站点会看到 IP，不接收凭证、提示词或模型回答。',
-                  '預設參考來源：lm.ikale.io，備用 cdn.jsdmirror.com。打開插件後會自動檢查更新，發現新版本會在背景更新；來源網站會看到 IP，不接收憑證、提示詞或模型回答。',
-                  'Default reference sources: lm.ikale.io, with cdn.jsdmirror.com as fallback. The plugin checks for updates when opened and updates the cache when a new snapshot is available; these hosts see your IP, but receive no credentials, prompts or replies.',
-                )}
-              </p>
             )}
           </div>
         ) : null}
@@ -1498,7 +1594,17 @@ function JobView({
     <section className="results">
       <div className="results-head">
         <div>
-          <h2>{terminal(job.state) ? t.results : t.live}</h2>
+          <h2>
+            {terminal(job.state) ? t.results : t.live}{' '}
+            {job.batch &&
+              job.batch.total > 1 &&
+              ' · ' +
+                localize(t, '批次', '批次', 'Batch') +
+                ' ' +
+                job.batch.index +
+                '/' +
+                job.batch.total}
+          </h2>
         </div>
         <div className="result-actions">
           <span className={`status ${job.state}`}>
@@ -1855,6 +1961,29 @@ function History({
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [pending, setPending] = useState<'backup' | 'restore'>();
+  const [more, setMore] = useState(false);
+  const [date, setDate] = useState(''),
+    [source, setSource] = useState(''),
+    [query, setQuery] = useState(''),
+    [outcome, setOutcome] = useState('');
+  const tr = (a: string, b: string, c: string) => localize(t, a, b, c);
+  const sources = [
+    ...new Set(history.flatMap((j) => j.results.map((r) => r.target.model.split('/')[0]))),
+  ].sort();
+  const matchesTarget = ({ target: t, verdict: v, state }: TargetResult) =>
+    (!source || t.model.split('/')[0] === source) &&
+    (!outcome || (v?.override?.status ?? v?.automatic ?? state) === outcome) &&
+    [t.model, t.account, t.accountName]
+      .join(' ')
+      .toLowerCase()
+      .includes(query.trim().toLowerCase());
+  const filtered = history.filter((j) => {
+    const d = new Date(j.createdAt);
+    if (date && new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10) !== date)
+      return false;
+    return (!query.trim() && !source && !outcome) || j.results.some(matchesTarget);
+  });
+
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const manage = async () => {
@@ -1900,69 +2029,138 @@ function History({
           </p>
         </div>
         <button
-          className="danger-button"
-          disabled={
-            clearingHistory || !history.length || history.some((job) => !terminal(job.state))
-          }
+          className="secondary-button"
+          aria-expanded={more}
           onClick={() => {
-            setOpen(null);
-            onClear();
+            setMore(!more);
+            setPending(undefined);
           }}
         >
-          <Trash size={15} />
-          {localize(t, '清空记录', '清空紀錄', 'Clear history')}
+          {tr('更多操作', '更多操作', 'More actions')} ⋯
         </button>
       </div>
-      <details className="local-backup">
-        <summary>
-          {localize(t, '本地备份与恢复', '本機備份與還原', 'Local backup & restore')}
-        </summary>
-        <p className="muted-line">
-          {localize(
-            t,
-            '备份含账号信息、检测记录、人工标记和已保存计划。新备份会覆盖上一份，清空记录不删除备份。恢复时只补回缺失的记录，备份中的计划将替换当前计划并暂停。',
-            '備份含帳號資訊、檢測紀錄、人工標記和已儲存計畫。新備份會覆蓋上一份，清空紀錄不刪除備份。還原時只補回缺失的紀錄，備份中的計畫將取代目前計畫並暫停。',
-            'Includes account details, history, labels and saved schedule. Replaces the previous backup. Clearing history keeps this copy. Restore adds missing records and replaces the schedule with a paused copy if present.',
-          )}
-        </p>
-        <div className="monitor-actions">
-          {pending ? (
-            <>
+      {more && (
+        <div className="local-backup list">
+          <strong>{tr('本地备份与恢复', '本機備份與還原', 'Backup & restore')}</strong>{' '}
+          <p className="muted-line">
+            {localize(
+              t,
+              '备份含账号信息、检测记录、人工标记和已保存计划。新备份会覆盖上一份，清空记录不删除备份。恢复时只补回缺失的记录，备份中的计划将替换当前计划并暂停。',
+              '備份含帳號資訊、檢測紀錄、人工標記和已儲存計畫。新備份會覆蓋上一份，清空紀錄不刪除備份。還原時只補回缺失的紀錄，備份中的計畫將取代目前計畫並暫停。',
+              'Includes account details, history, labels and saved schedule. Replaces the previous backup. Clearing history keeps this copy. Restore adds missing records and replaces the schedule with a paused copy if present.',
+            )}
+          </p>
+          <div className="monitor-actions">
+            {pending ? (
+              <>
+                <button
+                  className="secondary-button"
+                  disabled={saving}
+                  onClick={() => setPending(undefined)}
+                >
+                  {localize(t, '取消', '取消', 'Cancel')}
+                </button>
+                <button
+                  className="primary-button"
+                  disabled={saving || clearingHistory || history.some((j) => !terminal(j.state))}
+                  onClick={manage}
+                >
+                  {pending === 'backup'
+                    ? localize(t, '确认备份', '確認備份', 'Confirm backup')
+                    : localize(t, '确认恢复', '確認還原', 'Confirm restore')}
+                </button>
+              </>
+            ) : (
+              <>
+                <button className="secondary-button" onClick={() => setPending('backup')}>
+                  {localize(t, '备份到本机', '備份到本機', 'Back up locally')}
+                </button>
+                <button className="secondary-button" onClick={() => setPending('restore')}>
+                  {localize(t, '恢复上次备份', '還原上次備份', 'Restore last backup')}
+                </button>
+              </>
+            )}
+            {!pending && (
               <button
-                className="secondary-button"
-                disabled={saving}
-                onClick={() => setPending(undefined)}
+                className="danger-button"
+                disabled={
+                  clearingHistory ||
+                  !!date ||
+                  !!query ||
+                  !!source ||
+                  !!outcome ||
+                  !history.length ||
+                  history.some((job) => !terminal(job.state))
+                }
+                onClick={() => {
+                  setOpen(null);
+                  setMessage('');
+                  onClear();
+                }}
               >
-                {localize(t, '取消', '取消', 'Cancel')}
+                <Trash size={15} />
+                {date || query || source || outcome
+                  ? tr('重置筛选后可清空', '重設篩選後可清空', 'Reset filters to clear')
+                  : localize(t, '清空记录', '清空紀錄', 'Clear history')}
               </button>
-              <button
-                className="primary-button"
-                disabled={saving || clearingHistory || history.some((j) => !terminal(j.state))}
-                onClick={manage}
-              >
-                {pending === 'backup'
-                  ? localize(t, '确认备份', '確認備份', 'Confirm backup')
-                  : localize(t, '确认恢复', '確認還原', 'Confirm restore')}
-              </button>
-            </>
-          ) : (
-            <>
-              <button className="secondary-button" onClick={() => setPending('backup')}>
-                {localize(t, '备份到本机', '備份到本機', 'Back up locally')}
-              </button>
-              <button className="secondary-button" onClick={() => setPending('restore')}>
-                {localize(t, '恢复上次备份', '還原上次備份', 'Restore last backup')}
-              </button>
-            </>
-          )}
-          <span role="status" className="lab-meta">
-            {message}
-          </span>
+            )}
+            <span role="status" className="lab-meta">
+              {message}
+            </span>
+          </div>
         </div>
-      </details>
+      )}
+      <div className="history-filters">
+        <input
+          type="date"
+          aria-label={tr('检测日期', '檢測日期', 'Date')}
+          value={date}
+          onChange={(e) => setDate(e.target.value)}
+        />
+        <AppMenu
+          label={tr('供应商', '供應商', 'Provider')}
+          value={source}
+          onChange={setSource}
+          options={[
+            { value: '', label: tr('全部供应商', '全部供應商', 'All providers') },
+            ...sources.map((value) => ({ value, label: value })),
+          ]}
+        />
+        <input
+          type="search"
+          placeholder={tr('搜索账号或模型', '搜尋帳號或模型', 'Account or model')}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <AppMenu
+          label={tr('单轮状态', '單輪狀態', 'Verdict')}
+          value={outcome}
+          onChange={setOutcome}
+          options={[
+            { value: '', label: tr('全部状态', '全部狀態', 'All states') },
+            { value: 'normal', label: tr('正常', '正常', 'Normal') },
+            { value: 'degraded', label: tr('疑似降智', '疑似降智', 'Suspected') },
+            { value: 'failed', label: tr('检测失败', '檢測失敗', 'Failed') },
+            { value: 'pending', label: tr('待确认', '待確認', 'Inconclusive') },
+          ]}
+        />
+        {(date || source || query || outcome) && (
+          <button
+            className="text"
+            onClick={() => {
+              setDate('');
+              setSource('');
+              setQuery('');
+              setOutcome('');
+            }}
+          >
+            {tr('重置', '重設', 'Reset')}
+          </button>
+        )}
+      </div>
       <div className="list history-list">
-        {history.length ? (
-          history.map((j) => (
+        {filtered.length ? (
+          filtered.map((j) => (
             <div className="history-item" key={j.id}>
               <div className="history-row">
                 <button
@@ -1970,27 +2168,44 @@ function History({
                   aria-controls={`history-${j.id}`}
                   onClick={() => {
                     setOpen(open === j.id ? null : j.id);
-                    setExpanded(j.results[0]?.id || null);
+                    setExpanded(j.results.find(matchesTarget)?.id ?? null);
                   }}
                 >
                   <span className={`history-state ${j.state}`} />
                   <span>
                     <strong>
-                      {j.config.targets[0]?.model || j.id.slice(0, 12)}
-                      {j.config.targets.length > 1 ? ` +${j.config.targets.length - 1}` : ''}
+                      {j.batch
+                        ? tr('全部账号', '全部帳號', 'All accounts') +
+                          (j.batch.total > 1 ? ' · ' + j.batch.index + '/' + j.batch.total : '')
+                        : j.targeted
+                          ? tr('复测', '複測', 'Retest')
+                          : j.preset
+                            ? tr('自动检测', '自動檢測', 'Automatic')
+                            : tr('手动检测', '手動檢測', 'Manual')}{' '}
+                      · {new Date(j.createdAt).toLocaleString(t.locale)}
                     </strong>
+                    <small>{[...new Set(j.results.map((r) => r.target.model))].join(' / ')}</small>
                     <small>
-                      {new Date(j.createdAt).toLocaleString()} · {j.config.targets.length}{' '}
-                      {localize(t, '个目标', '個目標', 'targets')} · {j.id.slice(0, 8)}
-                      {j.preset && (
-                        <>
-                          {' '}
-                          · {localize(t, '定时', '定時', 'Scheduled')} ·{' '}
-                          {j.preset.id === ACCOUNT_MONITOR_ID
-                            ? localize(t, '自动检测', '自動檢測', 'Automatic tests')
-                            : j.preset.name}
-                        </>
-                      )}
+                      {
+                        new Set(
+                          j.results
+                            .filter((r) => r.target.account)
+                            .map((r) =>
+                              JSON.stringify([r.target.model.split('/')[0], r.target.account]),
+                            ),
+                        ).size
+                      }{' '}
+                      {tr('个账号', '個帳號', 'accounts')} · {tr('预计', '預計', 'Est.')}{' '}
+                      {j.results.length * 3} {tr('次请求', '次請求', 'requests')} ·{' '}
+                      {tr('异常', '異常', 'Issues')}{' '}
+                      {
+                        j.results.filter((r) =>
+                          ['failed', 'degraded'].includes(
+                            r.verdict?.override?.status ?? r.verdict?.automatic ?? r.state,
+                          ),
+                        ).length
+                      }{' '}
+                      · {tr('状态变化', '狀態變化', 'Changes')} {j.changes?.length ?? '—'}
                     </small>
                   </span>
                   <CaretDown
@@ -2031,7 +2246,11 @@ function History({
         ) : (
           <div className="empty-history">
             <ClockCounterClockwise size={32} />
-            <p>{localize(t, '还没有检测记录', '還沒有檢測紀錄', 'No detection history yet')}</p>
+            <p>
+              {history.length
+                ? tr('没有符合条件的记录', '沒有符合條件的紀錄', 'No matching records')
+                : localize(t, '还没有检测记录', '還沒有檢測紀錄', 'No detection history yet')}
+            </p>
           </div>
         )}
       </div>
@@ -2043,6 +2262,10 @@ function About({ t, version }: { t: Text; version: string }) {
   const [copied, setCopied] = useState('');
   const [copyFailed, setCopyFailed] = useState('');
   const links = [
+    {
+      label: localize(t, '版本与更新记录', '版本與更新記錄', 'Releases'),
+      url: homepage.split('#')[0] + '/releases',
+    },
     {
       label: localize(t, '本项目仓库', '本專案儲存庫', 'Project repository'),
       url: homepage.split('#')[0],

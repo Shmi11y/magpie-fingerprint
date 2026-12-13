@@ -11,7 +11,15 @@ test('catalog reads cached local and remote subscription accounts without leakin
       paths.push(url.pathname + url.search);
       return Response.json(
         url.pathname === '/v1/models'
-          ? { data: [{ id: 'vendor/model' }] }
+          ? {
+              data: [
+                {
+                  id: 'vendor/model',
+                  reasoning_levels: ['low', { effort: 'medium' }],
+                  supported_reasoning_levels: [null, 'medium', { effort: 'high' }],
+                },
+              ],
+            }
           : {
               data: [
                 {
@@ -36,7 +44,8 @@ test('catalog reads cached local and remote subscription accounts without leakin
     },
   });
   try {
-    const { accounts } = await new Gateway(`http://127.0.0.1:${server.port}`).catalog();
+    const { accounts, models } = await new Gateway(`http://127.0.0.1:${server.port}`).catalog();
+    expect(models[0].efforts).toEqual(['low', 'medium', 'high']);
     expect(paths).toContain('/v1/magpie/quotas?kept=1');
     expect(accounts).toEqual([
       { provider: 'vendor', id: 'local-account', name: 'Local' },

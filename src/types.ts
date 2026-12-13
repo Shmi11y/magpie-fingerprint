@@ -1,6 +1,7 @@
 import type { Analysis, Challenge, Sample, Api } from '../vendor/lmfpd-sdk/index.js';
 export type { Analysis, Challenge, Sample, Api };
 export const MAX_TARGETS = 24;
+export const DEFAULT_INTERVAL_MINUTES = 5 * 60;
 export const MAX_INTERVAL_MINUTES = 10_080;
 export const ACCOUNT_MONITOR_ID = 'account-monitor';
 export interface Model {
@@ -38,6 +39,7 @@ export interface RunConfig {
   headerNames?: string[];
 }
 export type RunRequest = RunConfig & { headers?: Record<string, string> };
+export type RunSettings = Omit<RunConfig, 'targets' | 'account' | 'accountName' | 'headerNames'>;
 export interface PresetInput {
   name: string;
   intervalMinutes: number;
@@ -65,6 +67,7 @@ export interface Provenance {
   streamNormalization?: 'chat-done-after-stop';
 }
 export type VerdictStatus = 'normal' | 'degraded' | 'pending' | 'failed';
+export type MonitorStatus = VerdictStatus | 'high' | 'volatile' | 'recovering' | 'drift';
 export type ManualVerdict = Exclude<VerdictStatus, 'failed'>;
 export type VerdictReason =
   | 'match'
@@ -98,7 +101,10 @@ export interface Job {
   createdAt: string;
   finishedAt?: string;
   alert?: 'unread' | 'read';
-  changes?: { resultId: string; from?: VerdictStatus; to: VerdictStatus }[];
+  changes?: { resultId: string; from?: MonitorStatus; to: MonitorStatus }[];
+  roundId?: string;
+  batch?: { index: number; total: number; accounts: number };
+  targeted?: boolean;
   state: 'queued' | 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
   config: RunConfig;
   challenges: Challenge[];
@@ -111,6 +117,7 @@ export interface Job {
 export type BankUpdate =
   { state: 'idle' | 'local' | 'current' | 'updated' } | { state: 'failed'; error: string };
 export interface MonitorDraft {
+  settings?: RunSettings;
   base: number;
   ids: string[];
   minutes: string;

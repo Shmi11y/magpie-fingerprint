@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
-import type { Preset, Updates } from '../src/types';
+import { defaultSettings } from '../src/run-settings';
+import type { Preset, Updates, Job, Bootstrap, RunSettings } from '../src/types';
 
 import { ACCOUNT_MONITOR_ID } from '../src/types';
 import { monitorTargets, accountKey } from '../src/account-monitor';
@@ -70,11 +71,14 @@ test('draft stays inactive; recheck survives restart, consumes one slot, skips e
     ({ service, api } = await openDemo(dir, uiDir));
     expect((await state()).monitorDraft?.ids).toEqual(ids);
     expect((await state()).presets).toEqual([]);
+    // The demo seed already contains a deviation. Start with a truly unseen account.
+    expect((await api('jobs', 'DELETE')).ok).toBe(true);
     expect(
       (await api('monitor', 'POST', { action: 'save', models: ids, intervalMinutes: 60, policy }))
         .ok,
     ).toBe(true);
-    const s = await completed(2);
+    const s = await completed(1);
+    expect(s.jobs[0].changes?.[0]).toMatchObject({ to: 'degraded' });
     expect(s.monitorDraft).toBeUndefined();
     const plan = s.presets[0];
     expect(s.jobs[0].results.map((r) => r.target.account)).toEqual(['demo-b']);
@@ -85,20 +89,25 @@ test('draft stays inactive; recheck survives restart, consumes one slot, skips e
     plan.recheck!.at = Date.now() - 500;
     await writeFile(file, JSON.stringify([plan]));
     ({ service, api } = await openDemo(dir, uiDir));
-    const second = await completed(3);
+    const second = await completed(2);
     expect(second.jobs[0].results.map((r) => r.target.account)).toEqual(['demo-b']);
-    expect(second.jobs[0].alert).toBeUndefined();
+    expect(second.jobs[0].alert).toBe('unread');
+    expect(second.jobs[0].changes?.[0]).toMatchObject({ from: 'degraded', to: 'high' });
     expect(second.presets[0].usage?.rounds).toBe(2);
     expect(second.presets[0].nextRunAt).toBe(plan.nextRunAt);
     expect(second.presets[0].recheck).toBeUndefined();
     expect((await api('jobs', 'POST', second.jobs[0].config)).ok).toBe(true);
+    const recovering = await completed(3);
+    expect(recovering.jobs[0].alert).toBeUndefined();
+    expect((await api('jobs?targeted=1', 'POST', second.jobs[0].config)).ok).toBe(true);
     const recovered = await completed(4);
-    expect(recovered.jobs[0].changes?.[0]).toMatchObject({ from: 'degraded', to: 'normal' });
+    expect(recovered.jobs[0].targeted).toBe(true);
+    expect(recovered.jobs[0].changes?.[0]).toMatchObject({ from: 'recovering', to: 'normal' });
     expect(recovered.jobs[0].alert).toBe('unread');
     expect((await api('jobs', 'DELETE')).ok).toBe(true);
     expect((await api('restore', 'POST')).ok).toBe(true);
     const restored = await state();
-    expect(restored.jobs).toHaveLength(2);
+    expect(restored.jobs).toHaveLength(1);
     expect(restored.presets[0].nextRunAt).toBeNull();
     expect(restored.presets[0].usage?.rounds).toBe(2);
     expect(restored.presets[0].recheck).toBeUndefined();
@@ -269,3 +278,184 @@ test('monitor budget survives edits, pause, clearing history and restart', async
     await rm(dir, { recursive: true, force: true });
   }
 }, 10000);
+
+test('all-account manual run shares one round across batches and continues without the page', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fp-all-'));
+  const uiDir = join(dir, 'ui');
+  await mkdir(uiDir);
+  await writeFile(join(uiDir, 'index.html'), '<head></head>');
+  const { service, api } = await openDemo(dir, uiDir);
+  const original = demoAccounts.length;
+  const model = demoModels[0];
+  try {
+    for (let n = 2; n < 25; n++)
+      demoAccounts.push({ provider: model.provider, id: 'mock-' + n, name: 'mock-' + n });
+    const settings: RunSettings = {
+      ...defaultSettings,
+      effort: 'high',
+      api: 'responses',
+      serviceTier: 'fast',
+      strict: true,
+      targetParallel: 3,
+      sampleParallel: 1,
+      deadlineSeconds: 90,
+    };
+    const request = {
+      model: model.id,
+      count: 25,
+      settings,
+      headers: { 'X-Client-Test': 'temporary' },
+    };
+    const start = (body: object) => api('jobs?scope=all', 'POST', body);
+    expect((await start({ ...request, count: 24 })).status).toBe(409);
+    expect(
+      (await start({ ...request, settings: { ...settings, effort: 'unsupported' } })).status,
+    ).toBe(400);
+    const first = await start(request);
+    expect(first.status).toBe(202);
+    const job = (await first.json()) as Job;
+    expect(job.batch).toEqual({ index: 1, total: 2, accounts: 25 });
+    expect((await start(request)).status).toBe(409);
+    for (let i = 0; i < 380; i++) {
+      const jobs = (await (await api('jobs')).json()) as Job[];
+      const round = jobs.filter((j) => j.roundId === job.roundId);
+      if (round.length === 2 && round.every((j) => j.state === 'completed')) {
+        expect(round.map((j) => j.results.length)).toEqual([1, 24]);
+        expect(new Set(round.flatMap((j) => j.results.map((r) => r.target.account)))).toEqual(
+          new Set(demoAccounts.filter((a) => a.provider === model.provider).map((a) => a.id)),
+        );
+        for (const j of round) {
+          expect(j.config).toMatchObject(settings);
+          expect(j.targeted).toBe(false);
+          expect(j.preset).toBeUndefined();
+          expect(JSON.stringify(j)).not.toContain('temporary');
+        }
+        const retry = await start(request);
+        expect(retry.status).toBe(202);
+        const cancelled = (await retry.json()) as Job;
+        expect((await api('jobs/' + cancelled.id + '/cancel', 'POST')).ok).toBe(true);
+        for (let i = 0; i < 80; i++) {
+          await Bun.sleep(25);
+          const current = (await (await api('jobs/' + cancelled.id)).json()) as Job;
+          if (current.state === 'cancelled') break;
+        }
+        await Bun.sleep(100);
+        const after = (await (await api('jobs')).json()) as Job[];
+        const stopped = after.filter((j) => j.roundId === cancelled.roundId);
+        expect(stopped).toHaveLength(1);
+        expect(stopped[0].state).toBe('cancelled');
+        return;
+      }
+      await Bun.sleep(100);
+    }
+    throw new Error('Full round did not complete');
+  } finally {
+    await service.close();
+    demoAccounts.splice(original);
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 50000);
+
+test('conversion delays first run by five hours, keeps safe settings across restart and picks up new accounts', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fp-convert-'));
+  const uiDir = join(dir, 'ui');
+  await mkdir(uiDir);
+  await writeFile(join(uiDir, 'index.html'), '<head></head>');
+  let { service, api } = await openDemo(dir, uiDir);
+  const original = demoAccounts.length;
+  const file = join(dir, 'demo-presets.json');
+  const state = async () => (await (await api('bootstrap')).json()) as Bootstrap;
+  const post = (body: object) => api('monitor', 'POST', body);
+  try {
+    const model = demoModels[0];
+    const settings: RunSettings = {
+      ...defaultSettings,
+      api: 'responses',
+      effort: 'high',
+      strict: true,
+      serviceTier: 'fast',
+      targetParallel: 3,
+      sampleParallel: 1,
+      deadlineSeconds: 90,
+    };
+    const dirty = {
+      ...settings,
+      headers: { 'X-Client-Test': 'private' },
+      account: 'wrong',
+      targets: [{ model: model.id, account: 'wrong' }],
+    };
+    const request = { action: 'convert', models: [model.id], base: 0, settings: dirty };
+    expect((await post({ ...request, settings: { ...dirty, api: 'x' } })).status).toBe(400);
+    expect((await post({ ...request, intervalMinutes: 0 })).status).toBe(400);
+    expect(
+      (await post({ ...request, models: demoModels.slice(0, 2).map((m) => m.id) })).status,
+    ).toBe(400);
+    expect(
+      (
+        await api('monitor-draft', 'POST', {
+          base: 0,
+          ids: [model.id],
+          minutes: '300',
+          settings: dirty,
+        })
+      ).ok,
+    ).toBe(true);
+    expect((await state()).monitorDraft?.settings).toEqual(settings);
+    const before = Date.now();
+    const response = await post(request);
+    expect(response.ok).toBe(true);
+    const p = (await response.json()) as Preset;
+    expect(p.intervalMinutes).toBe(300);
+    expect(p.nextRunAt!).toBeGreaterThanOrEqual(before + 18000000);
+    expect(p.nextRunAt!).toBeLessThanOrEqual(Date.now() + 18000000);
+    expect(p.config).toEqual({ ...settings, targets: [] });
+    expect((await post(request)).status).toBe(409);
+    expect((await state()).jobs.some((j) => j.preset)).toBe(false);
+    const edited = (await (
+      await post({
+        action: 'save',
+        models: [model.id],
+        intervalMinutes: 120,
+        policy: {
+          dailyLimit: 4,
+          alerts: false,
+          excluded: [accountKey(demoAccounts[0]), accountKey(demoAccounts[2])],
+        },
+      })
+    ).json()) as Preset;
+    expect(edited.config).toEqual(p.config);
+    const converted = (await (
+      await post({ ...request, base: edited.savedAt, intervalMinutes: 45 })
+    ).json()) as Preset;
+    expect(converted.intervalMinutes).toBe(45);
+    expect(converted.policy).toMatchObject({
+      excluded: [accountKey(demoAccounts[2])],
+      alerts: false,
+      dailyLimit: 4,
+    });
+    await service.close();
+    const raw = await readFile(file, 'utf8');
+    expect(raw).not.toContain('private');
+    const [saved] = JSON.parse(raw);
+    await writeFile(file, JSON.stringify([{ ...saved, nextRunAt: Date.now() - 1000 }]));
+    demoAccounts.push({ provider: model.provider, id: 'new-seat', name: 'New' });
+    ({ service, api } = await openDemo(dir, uiDir));
+    for (let i = 0; i < 210; i++) {
+      const s = await state();
+      const job = s.jobs.find((j) => j.preset);
+      if (job?.state === 'completed' && !s.monitorRunning) {
+        expect(job.config).toMatchObject(settings);
+        expect(job.config.targets.map((t) => t.account)).toEqual(['demo-a', 'demo-b', 'new-seat']);
+        expect(s.presets[0].usage?.rounds).toBe(1);
+        expect(s.presets[0].nextRunAt! - s.presets[0].lastAttemptAt!).toBe(45 * 60000);
+        return;
+      }
+      await Bun.sleep(30);
+    }
+    throw new Error('Converted schedule failed to run');
+  } finally {
+    await service.close();
+    demoAccounts.splice(original);
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 12000);

@@ -79,6 +79,8 @@ test('manual verdict survives restart and export while automatic evidence is pre
     expect(exported.results[0]).toEqual(job.results[0]);
     const reset = (await (await api(path, { status: null })).json()) as Job;
     expect(reset.results[1].verdict).toEqual(target.verdict);
+    const same = (await (await api(path, { status: 'degraded' })).json()) as Job;
+    expect(same.results[1].verdict?.override?.status).toBe('degraded');
   } finally {
     await server?.close();
     await rm(dir, { recursive: true, force: true });

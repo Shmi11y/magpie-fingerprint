@@ -7,6 +7,7 @@ import {
 } from '../vendor/lmfpd-sdk/index.js';
 import { resolveAccount } from './accounts';
 import { MAX_TARGETS } from './types';
+import { readSettings } from './run-settings';
 import type {
   Account,
   Api,
@@ -51,30 +52,7 @@ function validate(config: RunConfig, models: Model[]): void {
     fail(`targets must contain 1 to ${MAX_TARGETS} items`);
   const keys = config.targets.map((target) => `${target.model}\0${target.account ?? ''}`);
   if (new Set(keys).size !== keys.length) fail('duplicate targets are not allowed');
-  if (
-    !Number.isInteger(config.targetParallel) ||
-    config.targetParallel < 1 ||
-    config.targetParallel > 3
-  )
-    fail('targetParallel must be 1 to 3');
-  if (
-    !Number.isInteger(config.sampleParallel) ||
-    config.sampleParallel < 1 ||
-    config.sampleParallel > 3
-  )
-    fail('sampleParallel must be 1 to 3');
-  if (
-    !Number.isFinite(config.deadlineSeconds) ||
-    config.deadlineSeconds < 10 ||
-    config.deadlineSeconds > 900
-  )
-    fail('deadlineSeconds must be 10 to 900');
-  if (typeof config.effort !== 'string' || config.effort.length > 64)
-    fail('effort must be at most 64 characters');
-  if (typeof config.strict !== 'boolean') fail('strict must be boolean');
-  if (!['default', 'flex', 'fast', 'ultrafast'].includes(config.serviceTier))
-    fail('unknown service tier');
-  if (!['auto', ...APIS].includes(config.api)) fail('unknown API');
+  readSettings(config);
   if (
     config.account !== undefined &&
     (typeof config.account !== 'string' || config.account.length > 256)

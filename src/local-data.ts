@@ -6,6 +6,7 @@ import type { Store } from './store';
 import { presetInput, type Presets } from './presets';
 import { readPolicy, usedToday, localDay } from './monitor-policy';
 import { addAccountVerdicts } from './verdict';
+import { readSettings } from './run-settings';
 
 async function writeLocal(path: string, value: unknown) {
   const temp = path + '.tmp';
@@ -27,6 +28,7 @@ export function parseDraft(input: MonitorDraft): MonitorDraft {
     base: input.base,
     ids: [...new Set(input.ids)],
     minutes: input.minutes,
+    ...(input.settings !== undefined ? { settings: readSettings(input.settings) } : {}),
     policy: readPolicy(input.policy),
   };
 }

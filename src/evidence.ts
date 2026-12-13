@@ -1,0 +1,193 @@
+import type { AccountVerdict, Job, MonitorStatus, TargetResult } from './types';
+
+export type Point = { job: Job; result: TargetResult; verdict: AccountVerdict };
+const day = 86400000;
+export const MIN_BASELINE = 5;
+export const DROP = 0.3;
+export const needsReview = (status: string) =>
+  ['degraded', 'high', 'volatile', 'drift', 'recovering', 'failed'].includes(status);
+export const observed = (job: Job) => job.state === 'completed' || job.state === 'failed';
+
+// Header values are intentionally never stored. Do not assume equal names mean equal settings.
+function profile({ job, result }: Point) {
+  const c = job.config;
+  return JSON.stringify([
+    result.target.model,
+    job.demo ?? false,
+    job.bank.builtAt,
+    job.bank.sdk,
+    result.api,
+    c.effort,
+    c.serviceTier,
+    c.strict,
+    c.headerNames?.length ? job.id : null,
+  ]);
+}
+
+export function seriesByAccount(jobs: Job[], provider?: string) {
+  const groups = new Map<string, Map<string, Point[]>>();
+  if (provider === '') return groups;
+  for (const job of [...jobs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
+    if (!observed(job)) continue;
+    for (const result of job.results) {
+      const { model, account } = result.target;
+      if (!account || !result.verdict || result.state === 'cancelled') continue;
+      const source = model.split('/')[0];
+      if (provider && source !== provider) continue;
+      const key = JSON.stringify([source, account]);
+      const models = groups.get(key) ?? new Map<string, Point[]>();
+      const points = models.get(model) ?? [];
+      points.push({ job, result, verdict: result.verdict });
+      models.set(model, points);
+      groups.set(key, models);
+    }
+  }
+  return groups;
+}
+
+function baseline(history: Point[]) {
+  const values = history
+    .flatMap((p) =>
+      p.verdict.automatic === 'normal' && p.verdict.expected
+        ? [p.verdict.expected.probability]
+        : [],
+    )
+    .sort((a, b) => a - b);
+  const n = values.length;
+  return {
+    n,
+    median:
+      n >= MIN_BASELINE
+        ? (values[Math.floor((n - 1) / 2)] + values[Math.floor(n / 2)]) / 2
+        : undefined,
+    min: values[0],
+    max: values[n - 1],
+  };
+}
+
+export function comparableHistory(now: Point, prior: Point[]) {
+  const at = Date.parse(now.job.createdAt);
+  const key = profile(now);
+  return prior.filter(
+    (p) =>
+      !p.verdict.override &&
+      Date.parse(p.job.createdAt) >= at - 30 * day &&
+      Date.parse(p.job.createdAt) <= at &&
+      profile(p) === key &&
+      p.result.target.account === now.result.target.account,
+  );
+}
+// Input is newest first, for one account/model. Evaluate as of the selected observation.
+export function summarize(points: Point[]) {
+  const now = points[0];
+  const at = Date.parse(now.job.createdAt);
+  const history = comparableHistory(now, points.slice(1));
+  const week = baseline(history.filter((p) => Date.parse(p.job.createdAt) >= at - 7 * day));
+  const month = baseline(history);
+  const reference = week.median ?? month.median;
+  const delta =
+    reference === undefined || !now.verdict.expected
+      ? undefined
+      : reference - now.verdict.expected.probability;
+  const v = now.verdict;
+  const previous = history[0]?.verdict;
+  const recent = [now, ...history];
+  let streak = 0;
+  for (const p of recent) {
+    if (p.verdict.automatic !== 'degraded') break;
+    streak++;
+  }
+  // An inconclusive result is neither recovery nor another confirmation.
+  let open = false;
+  let normals = 0;
+  for (const p of [...history].reverse()) {
+    const s = p.verdict.automatic;
+    if (s === 'degraded') open = true;
+    normals = s === 'normal' ? normals + 1 : 0;
+    if (normals >= 2) open = false;
+  }
+  let status: MonitorStatus = v.automatic;
+  let recovered = false;
+  if (v.override) status = v.override.status;
+  else if (v.automatic === 'normal' && open) {
+    if (normals === 0) status = 'recovering';
+    else recovered = true;
+  } else if (v.automatic === 'degraded') {
+    if (streak >= 2 && v.best?.model && previous.best?.model === v.best.model) status = 'high';
+    else if (streak >= 2 || (open && previous?.automatic === 'normal')) status = 'volatile';
+  } else if (
+    v.automatic === 'pending' &&
+    v.reason === 'uncertain' &&
+    delta !== undefined &&
+    delta + Number.EPSILON >= DROP
+  )
+    status = 'drift';
+  const lastNormal = recent.find((p) => !p.verdict.override && p.verdict.automatic === 'normal')
+    ?.job.createdAt;
+  return {
+    status,
+    recovered,
+    week,
+    month,
+    delta,
+    streak,
+    lastNormal,
+    since: streak ? recent[streak - 1].job.createdAt : undefined,
+    comparable: recent.length,
+  };
+}
+
+export type Comparison = {
+  model: string;
+  total: number;
+  deviations: number;
+  common?: string;
+  count: number;
+  broad: boolean;
+};
+// Only compare simultaneous tests. A targeted retry set is biased by design.
+export function comparisons(jobs: Job[]) {
+  const groups = new Map<string, Map<string, Point>>();
+  for (const job of jobs) {
+    if (!observed(job) || job.targeted) continue;
+    for (const result of job.results) {
+      const { account } = result.target;
+      const verdict = result.verdict;
+      if (
+        !account ||
+        !verdict ||
+        verdict.override ||
+        result.state === 'cancelled' ||
+        !['normal', 'degraded'].includes(verdict.automatic)
+      )
+        continue;
+      const p = { job, result, verdict };
+      const key = JSON.stringify([job.roundId ?? job.id, profile(p)]);
+      const group = groups.get(key) ?? new Map<string, Point>();
+      group.set(account, p);
+      groups.set(key, group);
+    }
+  }
+  const result = new Map<TargetResult, Comparison>();
+  for (const group of groups.values()) {
+    if (group.size < 2) continue;
+    const points = [...group.values()];
+    const others = points.filter((p) => p.verdict.automatic === 'degraded');
+    const counts = new Map<string, number>();
+    for (const p of others) {
+      const name = p.verdict.best?.model;
+      if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    const [common, count = 0] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [];
+    const summary = {
+      model: points[0].result.target.model,
+      total: group.size,
+      deviations: others.length,
+      common: count >= 2 ? common : undefined,
+      count,
+      broad: others.length >= 3 && others.length * 3 >= group.size * 2,
+    };
+    for (const p of points) result.set(p.result, summary);
+  }
+  return result;
+}

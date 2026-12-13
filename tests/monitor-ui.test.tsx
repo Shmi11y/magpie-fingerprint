@@ -4,7 +4,7 @@ import { demoAccounts, demoHistory, demoModels } from '../src/demo';
 import { addAccountVerdicts } from '../src/verdict';
 import { AccountVerdicts } from '../web/account-verdict';
 import { AlertCenter } from '../web/telemetry';
-import { changesFor, latestChecks } from '../src/account-monitor';
+import { changesFor } from '../src/account-monitor';
 import { MonitorSettings } from '../web/monitor-settings';
 import { resolveProvider } from '../web/provider-picker';
 
@@ -70,6 +70,8 @@ test('account status scopes counts, trends, verdicts and missing models to one p
   expect(html).toContain('anthropic · 2 个账号');
   expect(html).toContain('趋势与详情');
   expect(html).toContain('status-row');
+  expect(html).toContain('近期趋势');
+  expect(html).toContain('需要关注');
   expect(html).not.toContain('lab-bars');
   expect(html).not.toContain('修改标记');
   expect(html).not.toContain('检测失败 · 0');
@@ -105,23 +107,32 @@ test('quick actions respect overrides, retain a valid result after cancel and di
         onTest={() => {}}
       />,
     );
-  expect(render()).toContain('连续异常');
+  expect(render()).toContain('高度疑似');
   expect(render()).toContain('复测异常 · 1');
   expect(render()).toContain('row-test');
   b.results[1].verdict!.override = { status: 'normal', updatedAt: b.createdAt };
   expect(render()).toContain('复测异常 · 0');
   b.state = 'cancelled';
   expect(render()).toContain('复测异常 · 1');
-  expect(changesFor(b, latestChecks([a]))).toEqual([]);
+  expect(changesFor(b, [a])).toEqual([]);
   b.state = 'completed';
   b.results[1].verdict = a.results[0].verdict;
-  b.changes = changesFor(b, latestChecks([a]));
-  b.alert = 'unread';
-  expect(b.changes).toHaveLength(1);
+  b.changes = changesFor(b, [a]);
+  expect(b.changes).toHaveLength(0);
+  expect(render()).toContain('恢复中');
+  const c = {
+    ...b,
+    id: 'recovered',
+    createdAt: new Date(Date.now() + 1000).toISOString(),
+    alert: 'unread' as const,
+  };
+  c.changes = changesFor(c, [b, a]);
+  expect(c.changes).toHaveLength(1);
   const html = renderToStaticMarkup(
-    <AlertCenter jobs={[b]} locale="zh-Hans" onRead={async () => {}} />,
+    <AlertCenter jobs={[c]} locale="zh-Hans" onRead={async () => {}} />,
   );
   expect(html).toContain('已恢复正常');
+  expect(html).toContain('<details class="lab-alerts">');
   expect(html).not.toContain('Demo A');
 });
 
@@ -141,6 +152,11 @@ test('automatic tests default to Codex without selecting a model or changing an 
   const initial = render();
   expect(initial).toContain('codex · 1 个账号');
   expect(initial).toContain('监测模型');
+  expect(initial).toContain('5 小时');
+  expect(initial).toContain('监测对象');
+  expect(initial).toContain('检测策略');
+  expect(initial).toContain('提醒规则');
+  expect(initial).not.toContain('尚未开启');
   expect(initial).toContain('覆盖 0/4 个账号 · 每轮 0 次请求');
   expect(initial).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
   const saved = render({
@@ -155,6 +171,8 @@ test('automatic tests default to Codex without selecting a model or changing an 
   expect(saved).toContain('移除 anthropic · Claude Sonnet 4.6');
   expect(saved).toContain('覆盖 2/4 个账号 · 每轮 6 次请求');
   expect(saved).toContain('已暂停');
+  expect(saved).toContain('1 小时');
+  expect(saved).toContain('思考强度');
 });
 
 test('without Codex, first setup requires an explicit provider and model', () => {

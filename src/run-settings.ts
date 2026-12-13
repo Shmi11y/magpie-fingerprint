@@ -1,0 +1,42 @@
+import type { Model, RunSettings } from './types';
+
+export const defaultSettings: RunSettings = {
+  api: 'auto',
+  effort: '',
+  serviceTier: 'default',
+  strict: false,
+  targetParallel: 2,
+  sampleParallel: 3,
+  deadlineSeconds: 300,
+};
+
+export function commonEfforts(models: Model[]) {
+  return (
+    models[0]?.efforts.filter((value) => value && models.every((m) => m.efforts.includes(value))) ??
+    []
+  );
+}
+
+// Only these fields may be persisted. Targets are expanded from the live catalog each round.
+export function readSettings(input: RunSettings, models?: Model[]): RunSettings {
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    throw new Error('Invalid detection settings');
+  const { api, effort, serviceTier, strict, targetParallel, sampleParallel, deadlineSeconds } =
+    input;
+  if (!Number.isInteger(targetParallel) || targetParallel < 1 || targetParallel > 3)
+    throw new Error('targetParallel must be 1 to 3');
+  if (!Number.isInteger(sampleParallel) || sampleParallel < 1 || sampleParallel > 3)
+    throw new Error('sampleParallel must be 1 to 3');
+  if (!Number.isFinite(deadlineSeconds) || deadlineSeconds < 10 || deadlineSeconds > 900)
+    throw new Error('deadlineSeconds must be 10 to 900');
+  if (typeof effort !== 'string' || effort.length > 64)
+    throw new Error('effort must be at most 64 characters');
+  if (models && effort && !commonEfforts(models).includes(effort))
+    throw new Error('Unsupported reasoning effort for the selected models');
+  if (typeof strict !== 'boolean') throw new Error('strict must be boolean');
+  if (!['default', 'flex', 'fast', 'ultrafast'].includes(serviceTier))
+    throw new Error('unknown service tier');
+  if (!['auto', 'responses', 'chat_completions', 'messages'].includes(api))
+    throw new Error('unknown API');
+  return { api, effort, serviceTier, strict, targetParallel, sampleParallel, deadlineSeconds };
+}

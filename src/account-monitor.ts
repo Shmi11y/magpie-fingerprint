@@ -1,4 +1,5 @@
 import type { Account, Model, Target, Job, TargetResult, VerdictStatus } from './types';
+import { seriesByAccount, summarize, needsReview, comparableHistory } from './evidence';
 
 export const accountKey = (a: Account) => JSON.stringify([a.provider, a.id]);
 export const pairKey = (t: Target) => JSON.stringify([t.model, t.account]);
@@ -18,14 +19,24 @@ export function latestChecks(history: Job[]) {
 }
 
 // Compare automatic results per pinned pair. A manual label is not a new observation.
-export function changesFor(job: Job, previous: Map<string, TargetResult>) {
+export function changesFor(job: Job, history: Job[]) {
   const changes: NonNullable<Job['changes']> = [];
   if (job.state === 'cancelled' || job.state === 'interrupted') return changes;
+  const series = seriesByAccount(history);
   for (const r of job.results) {
     if (!r.target.account || !r.verdict || r.state === 'cancelled') continue;
-    const from = previous.get(pairKey(r.target))?.verdict?.automatic;
-    const to = r.verdict.automatic;
-    if (from !== to && (issue(to) || (issue(from) && to === 'normal')))
+    const key = JSON.stringify([r.target.model.split('/')[0], r.target.account]);
+    const prior = series.get(key)?.get(r.target.model) ?? [];
+    const current = { job, result: r, verdict: r.verdict };
+    const before = comparableHistory(current, prior);
+    const from = before.length ? summarize(before).status : undefined;
+    const { status: to, recovered } = summarize([current, ...before]);
+    if (
+      from !== to &&
+      ((needsReview(to) && to !== 'recovering') ||
+        recovered ||
+        (to === 'normal' && (from === 'failed' || from === 'drift')))
+    )
       changes.push({ resultId: r.id, from, to });
   }
   return changes;
