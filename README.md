@@ -105,7 +105,7 @@ The account status and sampling views draw on [Magpie Fingerprint Lab](https://g
 
 ## Account status badges & Codex labels
 
-The plugin stores per-account detection status locally (for the **Overview** view and the **Account status** panel above **Advanced** in provider settings) and syncs colored-dot labels to identifiable local Codex account aliases right next to the email. Custom remarks are preserved after the label and restored automatically upon recovery.
+The plugin syncs colored-dot labels to identifiable local Codex account aliases right next to the email and displays status badges in the **Overview** view. Custom remarks are preserved after the label and restored automatically upon recovery.
 
 - **🟠降智 (Degraded)**: Flags any individual top candidate differing from the referenced target, or suspected degradation in a smart check.
 - **🔴限流降智 (Limited)**: Takes precedence for failed requests or fewer than three valid fingerprint samples, except confirmed quota exhaustion. Single quick checks do not require three samples.

@@ -9,7 +9,7 @@ import {
 } from '../vendor/lmfpd-sdk/index.js';
 import { options, type Options } from './config';
 import { syncAliases } from './aliases';
-import { Badges, stripLegacyLabel } from './badges';
+import { Badges } from './badges';
 import { Gateway, accountHeader } from './gateway';
 import { executeStrategy } from './strategy';
 import { quotaChange } from './quota';
@@ -1159,24 +1159,7 @@ export async function startServer(input: Options = {}) {
           let response: Response;
           if (api) {
             const path = url.pathname;
-            if (path === '/api/account-status' && req.method === 'GET') {
-              const provider = url.searchParams.get('provider') || '';
-              const rows = opt.demo ? demoAccounts : await gateway.cachedAccounts();
-              const filtered = provider ? rows.filter((a) => a.provider === provider) : rows;
-              const now = Date.now();
-              response = json({
-                error: badges.error,
-                accounts: badges.decorate(filtered).map((a) => {
-                  const cleanName = stripLegacyLabel(a.name);
-                  return {
-                    id: a.id,
-                    ...(cleanName && cleanName !== a.id ? { name: cleanName } : {}),
-                    ...(a.badge ? { badge: a.badge } : {}),
-                    empty: a.quota?.state === 'empty' && a.quota.validUntil > now,
-                  };
-                }),
-              });
-            } else if (path === '/api/bootstrap' && req.method === 'GET') {
+            if (path === '/api/bootstrap' && req.method === 'GET') {
               const cat = await catalog();
               response = json({
                 version: VERSION,

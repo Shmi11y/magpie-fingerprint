@@ -1,19 +1,16 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runInNewContext } from 'node:vm';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { nextAlias, syncAliases } from '../src/aliases';
 import { Badges, markFor, stripLegacyLabel } from '../src/badges';
 import { RequestBudget } from '../src/budget';
 import { createJob, runJob } from '../src/detector';
-import { startServer } from '../src/server';
 import { combined, executeStrategy } from '../src/strategy';
-import type { Account, Job } from '../src/types';
+import type { Account } from '../src/types';
 import { addAccountVerdicts } from '../src/verdict';
 import { StatusBadge } from '../web/badge';
-import { StatusPanel } from '../web/panel';
 
 const id = 'demo@example.invalid · Team';
 const accounts: Account[] = [{ id, name: id, provider: 'codex' }];
@@ -298,151 +295,17 @@ test('smart check forces flagged accounts straight to 3 fingerprint samples and 
   }
 });
 
-test('/api/account-status filters provider, cleans legacy prefix, and StatusPanel renders badges', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'fp-status-api-'));
-  const reset = new Date(Date.now() + 600000).toISOString();
-  const gateway = Bun.serve({
-    port: 0,
-    hostname: '127.0.0.1',
-    fetch(req) {
-      const path = new URL(req.url).pathname;
-      if (path === '/v1/models')
-        return Response.json({ data: [{ id: 'codex/gpt-5', native_endpoints: ['/v1/responses'] }] });
-      if (path === '/v1/magpie/quotas')
-        return Response.json({
-          data: [
-            {
-              provider: 'codex',
-              kind: 'subscription',
-              user: 'a@example.invalid',
-              alias: '降智 · 工作主力',
-              readAt: new Date(Date.now() - 1000).toISOString(),
-              windows: [{ name: '5 hours', remaining: 100, resetsAt: reset }],
-            },
-            {
-              provider: 'codex',
-              kind: 'subscription',
-              user: 'b@example.invalid',
-              alias: 'b@example.invalid',
-              readAt: new Date(Date.now() - 1000).toISOString(),
-              windows: [{ name: '5 hours', remaining: 0, resetsAt: reset }],
-            },
-            {
-              provider: 'claude',
-              kind: 'subscription',
-              user: 'c@example.invalid',
-              alias: 'Claude Main',
-              readAt: new Date(Date.now() - 1000).toISOString(),
-              windows: [{ name: '5 hours', remaining: 80, resetsAt: reset }],
-            },
-          ],
-        });
-      return Response.json({});
-    },
-  });
-  let service: Awaited<ReturnType<typeof startServer>> | undefined;
-  try {
-    const uiDir = join(dir, 'ui');
-    await mkdir(uiDir);
-    await writeFile(join(uiDir, 'index.html'), '<head></head>');
-    service = await startServer({
-      port: 0,
-      dataDir: dir,
-      uiDir,
-      gateway: 'http://127.0.0.1:' + gateway.port,
-      bankSource: 'http://127.0.0.1:9/',
-    });
-    const base = 'http://127.0.0.1:' + service.port;
-    const token = JSON.parse(
-      (await (await fetch(base)).text()).match(/window\.__FINGERPRINT__=(.*?)<\/script>/)![1],
-    ).token;
-    const res = await fetch(base + '/api/account-status?provider=codex', {
-      headers: { authorization: 'Bearer ' + token },
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      error: boolean;
-      accounts: { id: string; name?: string; badge?: string; empty?: boolean }[];
-    };
-    expect(body.error).toBe(false);
-    expect(body.accounts).toEqual([
-      { id: 'a@example.invalid', name: '工作主力', badge: 'degraded', empty: false },
-      { id: 'b@example.invalid', empty: true },
-    ]);
-
-    const html = renderToStaticMarkup(
-      <>
-        <StatusBadge badge="normal" locale="zh-Hans" />
-        <StatusBadge badge="degraded" locale="zh-Hans" />
-        <StatusBadge badge="limited" locale="zh-Hans" />
-        <StatusBadge badge="empty" locale="zh-Hans" />
-        <StatusBadge badge="unknown" locale="en" />
-        <StatusPanel initialLocale="zh-Hans" get={async () => ({ accounts: [], error: false })} />
-      </>,
-    );
-    for (const text of ['正常', '降智', '限流降智', '无额度', 'Unverified', '仅异常', '刷新'])
-      expect(html).toContain(text);
-  } finally {
-    await service?.close();
-    gateway.stop(true);
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('page/status.js redirects local Magpie provider panel with uiOrigin, provider and panel=status', async () => {
-  const source = await readFile(new URL('../page/status.js', import.meta.url), 'utf8');
-  let destination: URL | undefined;
-  const hint = { textContent: '' };
-  const document = {
-    documentElement: { lang: 'en' },
-    getElementById: () => hint,
-  };
-  await runInNewContext(source, {
-    URL,
-    document,
-    window: {
-      magpie: {
-        ready: Promise.resolve({ dark: true, lang: 'zh-CN' }),
-        context: { provider: { id: 'codex' } },
-        options: { get: async () => ({ port: 4399 }) },
-      },
-    },
-    location: {
-      hostname: 'wails.localhost',
-      replace: (url: string) => {
-        destination = new URL(url);
-      },
-    },
-  });
-  expect(destination?.origin).toBe('http://127.0.0.1:4399');
-  expect(destination?.searchParams.get('uiOrigin')).toBe('http://127.0.0.1:4399');
-  expect(destination?.searchParams.get('provider')).toBe('codex');
-  expect(destination?.searchParams.get('panel')).toBe('status');
-  expect(destination?.searchParams.get('theme')).toBe('dark');
-  expect(destination?.searchParams.get('lang')).toBe('zh-CN');
-
-  // Remote host stays on hint instead of redirecting to localhost.
-  let remoteDest: string | undefined;
-  const remoteHint = { textContent: '' };
-  await runInNewContext(source, {
-    URL,
-    document: { documentElement: { lang: 'en' }, getElementById: () => remoteHint },
-    window: {
-      magpie: {
-        ready: Promise.resolve({ dark: false, lang: 'en' }),
-        context: { provider: { id: 'codex' } },
-        options: { get: async () => ({ port: 4388 }) },
-      },
-    },
-    location: {
-      hostname: 'magpie.example',
-      replace: (url: string) => {
-        remoteDest = url;
-      },
-    },
-  });
-  expect(remoteDest).toBeUndefined();
-  expect(remoteHint.textContent).toContain('local Magpie');
+test('StatusBadge renders localized labels', () => {
+  const html = renderToStaticMarkup(
+    <>
+      <StatusBadge badge="normal" locale="zh-Hans" />
+      <StatusBadge badge="degraded" locale="zh-Hans" />
+      <StatusBadge badge="limited" locale="zh-Hans" />
+      <StatusBadge badge="empty" locale="zh-Hans" />
+      <StatusBadge badge="unknown" locale="en" />
+    </>,
+  );
+  for (const text of ['正常', '降智', '限流降智', '无额度', 'Unverified']) expect(html).toContain(text);
 });
 
 test('syncAliases writes colored-dot prefixes, upgrades legacy labels, preserves custom remarks and recovers cleanly', async () => {
