@@ -2,7 +2,7 @@ import { StatusBadge, stripLegacyLabel } from './badge';
 import { seriesByAccount, Trend, score, statusOf } from './telemetry';
 import { accountHealth, performanceByResult, healthFlags, type HealthFlag } from '../src/health';
 import { HealthCells, HealthDetails, HealthRules, healthLabels } from './health';
-import { MagnifyingGlass, CaretDown } from '@phosphor-icons/react';
+import { MagnifyingGlass, CaretDown, SquaresFour, ListBullets } from '@phosphor-icons/react';
 import { useMemo, useState, useEffect, useRef } from 'react';
 import type { MonitorPolicy } from '../src/monitor-policy';
 import { accountKey } from '../src/account-monitor';
@@ -390,6 +390,21 @@ export function AccountVerdicts({
   const [detail, setDetail] = useState<string>();
   const [detailModel, setDetailModel] = useState<string>();
   const [modelFilter, setModelFilter] = useState('');
+  const [viewMode, setViewMode] = useState<'cards' | 'list'>(() => {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem('fp-overview-view') === 'list'
+        ? 'list'
+        : 'cards';
+    } catch {
+      return 'cards';
+    }
+  });
+  const switchView = (mode: 'cards' | 'list') => {
+    setViewMode(mode);
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('fp-overview-view', mode);
+    } catch {}
+  };
   const monitored = monitoredModels.filter((id) => id.split('/')[0] === provider);
   const choices = monitored.length
     ? monitored
@@ -552,8 +567,69 @@ export function AccountVerdicts({
       </div>
     );
   }
+  const normalCount = rows.filter((r) => matches(r, 'normal') || matches(r, 'passed')).length;
+  const issueCount = rows.filter(
+    (r) =>
+      r.issues.length > 0 ||
+      r.account.badge === 'degraded' ||
+      r.account.badge === 'limited',
+  ).length;
+  const emptyCount = rows.filter((r) => matches(r, 'emptyNow')).length;
   return (
     <div className="account-verdicts">
+      <div className="overview-kpis" role="group" aria-label={tr('状态总览', '狀態總覽', 'Status summary')}>
+        <button
+          type="button"
+          className="kpi-card"
+          aria-pressed={!activeFilter && !onlyIssues}
+          onClick={() => {
+            setFilter(undefined);
+            setOnlyIssues(false);
+            setSearch('');
+          }}
+        >
+          <span className="kpi-label">{tr('监控中账号', '監控中帳號', 'Monitored accounts')}</span>
+          <span className="kpi-value">
+            {members.length} <small>{provider}</small>
+          </span>
+        </button>
+        <button
+          type="button"
+          className="kpi-card kpi-normal"
+          aria-pressed={activeFilter === 'normal'}
+          onClick={() => {
+            setFilter(activeFilter === 'normal' ? undefined : 'normal');
+            setOnlyIssues(false);
+          }}
+        >
+          <span className="kpi-label">{tr('状态正常', '狀態正常', 'Normal')}</span>
+          <span className="kpi-value">{normalCount}</span>
+        </button>
+        <button
+          type="button"
+          className={'kpi-card kpi-issues' + (issueCount > 0 ? ' has-issues' : '')}
+          aria-pressed={onlyIssues}
+          onClick={() => {
+            setOnlyIssues(!onlyIssues);
+            setFilter(undefined);
+          }}
+        >
+          <span className="kpi-label">{tr('疑似降智 / 异常', '疑似降智 / 異常', 'Suspected / issues')}</span>
+          <span className="kpi-value">{issueCount}</span>
+        </button>
+        <button
+          type="button"
+          className="kpi-card kpi-empty"
+          aria-pressed={activeFilter === 'emptyNow'}
+          onClick={() => {
+            setFilter(activeFilter === 'emptyNow' ? undefined : 'emptyNow');
+            setOnlyIssues(false);
+          }}
+        >
+          <span className="kpi-label">{tr('当前无额度', '目前無額度', 'No quota now')}</span>
+          <span className="kpi-value">{emptyCount}</span>
+        </button>
+      </div>
       <div className="lab-filters">
         {picker}
         {choices.length > 1 && (
@@ -579,6 +655,39 @@ export function AccountVerdicts({
             />
           </div>
         )}
+        <label>
+          <MagnifyingGlass size={15} />
+          <input
+            type="search"
+            placeholder={tr('搜索账号或模型', '搜尋帳號或模型', 'Search accounts or models')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+        <div
+          className="view-mode-switch"
+          role="group"
+          aria-label={tr('显示视图', '顯示檢視', 'Display mode')}
+        >
+          <button
+            type="button"
+            className={viewMode === 'cards' ? 'on' : ''}
+            aria-pressed={viewMode === 'cards'}
+            onClick={() => switchView('cards')}
+          >
+            <SquaresFour size={14} aria-hidden="true" />
+            {tr('卡片', '卡片', 'Cards')}
+          </button>
+          <button
+            type="button"
+            className={viewMode === 'list' ? 'on' : ''}
+            aria-pressed={viewMode === 'list'}
+            onClick={() => switchView('list')}
+          >
+            <ListBullets size={14} aria-hidden="true" />
+            {tr('列表', '清單', 'List')}
+          </button>
+        </div>
         <button
           type="button"
           className="secondary-button"
@@ -590,15 +699,6 @@ export function AccountVerdicts({
         >
           {tr('仅看异常', '僅看異常', 'Issues only')}
         </button>
-        <label>
-          <MagnifyingGlass size={15} />
-          <input
-            type="search"
-            placeholder={tr('搜索账号或模型', '搜尋帳號或模型', 'Search accounts or models')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
         {visible.length !== members.length && (
           <small>
             {visible.length} / {members.length}
@@ -701,14 +801,14 @@ export function AccountVerdicts({
           );
         })}
       </div>
-      <div className="overview-content">
+      <div className={'overview-content' + (currentRow ? ' has-detail' : '')}>
         <div className="overview-table">
           {!visible.length ? (
             <p className="list verdict-record">
               {tr('没有符合条件的账号', '沒有符合條件的帳號', 'No matching accounts')}
             </p>
           ) : (
-            <div className="list status-list">
+            <div className={'list status-list ' + (viewMode === 'cards' ? 'view-cards' : 'view-list')}>
               <div
                 className={'status-columns status-head' + (onTest ? ' has-actions' : '')}
                 aria-hidden="true"
@@ -790,7 +890,10 @@ export function AccountVerdicts({
                   };
                   const Row = models.length ? 'button' : 'div';
                   return (
-                    <article className="status-item" key={key}>
+                    <article
+                      className={'status-item' + (expanded ? ' is-selected' : '')}
+                      key={key}
+                    >
                       <div className={onTest ? 'status-actions' : ''}>
                         <Row
                           className="status-columns status-row"

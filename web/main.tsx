@@ -61,6 +61,7 @@ import './vendor/magpie-ui.css';
 import './style.css';
 import './lab.css';
 import './strategy.css';
+import './redesign.css';
 import { SamplePlot, AlertCenter } from './telemetry';
 
 declare global {
@@ -823,6 +824,7 @@ function App() {
           })}
         </nav>
         <div className="page-status">
+          <AlertCenter jobs={history} locale={t.locale} onRead={markRead} />
           {boot?.demo ? (
             <span className="badge">{t.demo}</span>
           ) : (
@@ -886,10 +888,9 @@ function App() {
         aria-labelledby={`tab-${section}`}
       >
         {(section === 'detect' || section === 'manual' || section === 'accounts') && (
-          <header className="lab-flex lab-heading">
-            <h1>{titles[section]}</h1>
+          <header className="lab-flex lab-heading compact-bar">
             {section === 'accounts' ? (
-              <div className="overview-tools">
+              <>
                 <button className="plan-link" onClick={() => setSection('detect')}>
                   <i className={monitor?.nextRunAt != null ? 'active' : ''} />
                   {monitorRunning
@@ -911,53 +912,57 @@ function App() {
                         : localize(t, '设置自动检测', '設定自動檢測', 'Set up monitoring')}{' '}
                   ›
                 </button>
-                <button
-                  className="secondary-button"
-                  disabled={!history.length}
-                  aria-expanded={showComparison}
-                  onClick={() => setShowComparison(!showComparison)}
-                >
-                  {localize(t, '对比结果', '比較結果', 'Compare')}
-                </button>
-                <button
-                  className="secondary-button"
-                  disabled={!!readyPlan && quickBusy}
-                  title={
-                    readyPlan
-                      ? planModel?.name +
-                        ' · ' +
-                        methodLabel(readyPlan.settings.method, t.locale) +
-                        ' · ' +
-                        requestRange(readyPlan.settings, readyPlan.count) +
-                        ' ' +
-                        localize(t, '次请求', '次請求', 'requests')
-                      : undefined
-                  }
-                  onClick={() => {
-                    if (readyPlan) return void start(readyPlan);
-                    setScope('all');
-                    setSection('manual');
-                    if (overviewSource) setProvider(overviewSource);
-                    setManualModel(planModel?.id ?? '');
-                    if (monitor && overviewModels.length)
-                      setConfig({ ...defaultSettings, ...monitor.config });
-                  }}
-                >
-                  {localize(t, '检测全部账号', '檢測全部帳號', 'Test all')}
-                  {readyPlan ? ' · ' + readyPlan.count : '…'}
-                </button>
-                <AlertCenter jobs={history} locale={t.locale} onRead={markRead} />
-              </div>
+                <div className="overview-tools">
+                  <button
+                    className="secondary-button"
+                    disabled={!history.length}
+                    aria-expanded={showComparison}
+                    onClick={() => setShowComparison(!showComparison)}
+                  >
+                    {localize(t, '对比结果', '比較結果', 'Compare')}
+                  </button>
+                  <button
+                    className="primary-button"
+                    disabled={!!readyPlan && quickBusy}
+                    title={
+                      readyPlan
+                        ? planModel?.name +
+                          ' · ' +
+                          methodLabel(readyPlan.settings.method, t.locale) +
+                          ' · ' +
+                          requestRange(readyPlan.settings, readyPlan.count) +
+                          ' ' +
+                          localize(t, '次请求', '次請求', 'requests')
+                        : undefined
+                    }
+                    onClick={() => {
+                      if (readyPlan) return void start(readyPlan);
+                      setScope('all');
+                      setSection('manual');
+                      if (overviewSource) setProvider(overviewSource);
+                      setManualModel(planModel?.id ?? '');
+                      if (monitor && overviewModels.length)
+                        setConfig({ ...defaultSettings, ...monitor.config });
+                    }}
+                  >
+                    {localize(t, '一键检测全部', '一鍵檢測全部', 'Test all')}
+                    {readyPlan ? ' · ' + readyPlan.count : ''}
+                  </button>
+                </div>
+              </>
             ) : (
-              <small>
-                {boot?.bank?.modelCount != null
-                  ? localize(t, '参考库', '參考庫', 'Reference') +
-                    ' · ' +
-                    boot.bank.modelCount +
-                    ' ' +
-                    localize(t, '个模型', '個模型', 'models')
-                  : ''}
-              </small>
+              <>
+                <h1>{titles[section]}</h1>
+                <small>
+                  {boot?.bank?.modelCount != null
+                    ? localize(t, '参考库', '參考庫', 'Reference') +
+                      ' · ' +
+                      boot.bank.modelCount +
+                      ' ' +
+                      localize(t, '个模型', '個模型', 'models')
+                    : ''}
+                </small>
+              </>
             )}
           </header>
         )}

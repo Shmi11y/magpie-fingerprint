@@ -146,39 +146,79 @@ export function MethodPicker({
     ' · ' +
     tr('预计消耗', '預計用量', 'Est. usage ') +
     cost[m];
+  const featured: TestMethod[] = ['smart', 'fingerprint', 'ciallo', 'combo'];
+  const shortReq = (m: TestMethod) =>
+    (m === 'smart' ? '1–6' : m === 'combo' ? '1–17' : requestsPerTarget(m)) +
+    tr(' 次', ' 次', ' req');
+  if (compact) {
+    return (
+      <div className="quick-method">
+        <div className="catalog-field">
+          <span>{label}</span>
+          <AppMenu
+            label={label}
+            value={method}
+            options={methods
+              .filter(
+                (m) =>
+                  !['combo', 'custom'].includes(m) || m === method || m === savedMethod,
+              )
+              .map((value) => ({
+                value,
+                label: methodLabel(value, locale),
+                detail: info(value),
+              }))}
+            onChange={(v) => onChange(v as TestMethod)}
+          />
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className={compact ? 'quick-method' : 'method-picker'}>
-      <div className="catalog-field">
-        <span>{label}</span>
-        <AppMenu
-          label={label}
-          value={method}
-          options={methods
-            .filter(
-              (m) =>
-                !compact || !['combo', 'custom'].includes(m) || m === method || m === savedMethod,
-            )
-            .map((value) => ({
+    <div className="mode-cards-wrap">
+      <div className="mode-cards-grid" role="group" aria-label={label}>
+        {featured.map((id) => (
+          <button
+            key={id}
+            type="button"
+            className={'mode-card' + (method === id ? ' on' : '')}
+            aria-pressed={method === id}
+            onClick={() => onChange(id)}
+          >
+            <span className="mode-card-head">
+              <strong>{methodLabel(id, locale)}</strong>
+              <span className="mode-card-req">{shortReq(id)}</span>
+            </span>
+            <span className="mode-card-desc">{methodHint(id, locale)}</span>
+          </button>
+        ))}
+      </div>
+      <div className="mode-more-bar">
+        <div className="catalog-field">
+          <span>{tr('全部检测方式', '全部檢測方式', 'All methods')}</span>
+          <AppMenu
+            label={label}
+            value={method}
+            options={methods.map((value) => ({
               value,
               label: methodLabel(value, locale),
               detail: info(value),
             }))}
-          onChange={(v) => onChange(v as TestMethod)}
-        />
-      </div>
-      {!compact && (
-        <div>
+            onChange={(v) => onChange(v as TestMethod)}
+          />
+        </div>
+        <div className="mode-more-info">
           <strong>{info(method)}</strong>
-          <small>
+          <span>
             {methodHint(method, locale)}{' '}
             {tr(
               '实际用量随模型、思考强度和输出变化。',
               '實際用量隨模型、思考強度和輸出變化。',
               'Actual usage varies by model, effort and output.',
             )}
-          </small>
+          </span>
         </div>
-      )}
+      </div>
     </div>
   );
 }
