@@ -45,20 +45,35 @@ export function assessAccount(result: TargetResult): AccountVerdict | undefined 
         : {}),
     };
   }
-  if (result.state === 'failed')
-    return { automatic: 'failed', reason: 'run-failed', failure: failureForResult(result) };
+  if (result.state === 'failed') {
+    const failure = failureForResult(result);
+    return {
+      automatic: 'failed',
+      reason: 'run-failed',
+      failure: result.probeMethod === 'ciallo' && failure !== 'quota' ? 'rate' : failure,
+    };
+  }
   if (result.probeMethod) {
     const sample = result.samples[0];
-    if (sample?.state !== 'complete' || !sample.text.trim())
-      return { automatic: 'failed', reason: 'run-failed' };
+    if (sample?.state !== 'complete' || !sample.text.trim()) {
+      const failure = failureForResult(result);
+      return {
+        automatic: 'failed',
+        reason: 'run-failed',
+        ...(result.probeMethod === 'ciallo'
+          ? { failure: failure === 'quota' ? 'quota' : 'rate' }
+          : {}),
+      };
+    }
+    const probe = result.grade
+      ? result.grade.score === 100
+        ? 'passed'
+        : 'missed'
+      : probeOutcome(result.probeMethod, sample.text);
     return {
-      automatic: 'pending',
+      automatic: result.probeMethod === 'ciallo' && probe === 'missed' ? 'degraded' : 'pending',
       reason: 'probe',
-      probe: result.grade
-        ? result.grade.score === 100
-          ? 'passed'
-          : 'missed'
-        : probeOutcome(result.probeMethod, sample.text),
+      probe,
     };
   }
   const analysis = result.analysis;

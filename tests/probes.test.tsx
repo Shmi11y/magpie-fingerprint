@@ -176,15 +176,15 @@ test('manual, all-account and schedule flows use one fresh pinned chat per targe
     }
     reply = 'Hello!';
     const [miss] = await run('ciallo');
-    expect(miss.verdict?.probe).toBe('missed');
+    expect(miss.verdict).toMatchObject({ automatic: 'degraded', probe: 'missed' });
     expect(((await api('jobs')) as Job[])[0].changes).toEqual([
-      { resultId: miss.id, from: 'passed', to: 'missed' },
+      { resultId: miss.id, from: 'passed', to: 'degraded' },
     ]);
     expect(
       renderToStaticMarkup(
         <VerdictBadge method="ciallo" locale="zh-Hans" verdict={miss.verdict!} />,
       ),
-    ).toContain('待观察');
+    ).toContain('疑似降智');
     expect(renderToStaticMarkup(<ProbeReply result={miss} locale="zh-Hans" />)).toContain(
       '未检出颜文字',
     );
@@ -206,9 +206,7 @@ test('manual, all-account and schedule flows use one fresh pinned chat per targe
       const [r] = await run('ciallo');
       expect(r.verdict?.automatic).toBe('failed');
       expect(r.verdict?.probe).toBeUndefined();
-      if (mode === 'quota' || mode === 'rate' || mode === 'timeout')
-        expect(r.verdict?.failure).toBe(mode);
-      if (mode === 'refusal') expect(r.verdict?.failure).toBe('blocked');
+      expect(r.verdict?.failure).toBe(mode === 'quota' ? 'quota' : 'rate');
     }
     const schedule = await api('monitor', {
       action: 'convert',
@@ -230,7 +228,7 @@ test('manual, all-account and schedule flows use one fresh pinned chat per targe
     expect(round?.config.method).toBe('ciallo');
     expect(round?.results.map((r) => r.verdict?.probe)).toEqual(['passed', 'passed']);
     expect(round?.changes).toHaveLength(1);
-    expect(round?.changes?.[0]).toMatchObject({ from: 'timeout', to: 'passed' });
+    expect(round?.changes?.[0]).toMatchObject({ from: 'rate', to: 'passed' });
     expect(calls).toHaveLength(previous + 2);
     expect(new Set(calls.map((c) => c.session)).size).toBe(calls.length);
     expect(calls.slice(previous).every((c) => c.body.input[0].content === 'ciallo')).toBe(true);

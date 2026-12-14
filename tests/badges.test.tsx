@@ -367,3 +367,66 @@ test('syncAliases writes colored-dot prefixes, upgrades legacy labels, preserves
   expect(calls).toBe(1);
   expect(r.verdict?.aliasSync).toBe('error');
 });
+
+test('Ciallo quick checks mark no-reply as rate-limited (🔴限流降智) and non-kaomoji reply as degraded (🟠降智)', async () => {
+  let alias = '';
+  const command = async (_key: string, value?: string) => {
+    if (value !== undefined) alias = value;
+    return alias;
+  };
+  const makeCiallo = (reply: string, state: 'completed' | 'failed' = 'completed', err?: string) => {
+    const job = createJob(
+      {
+        method: 'ciallo',
+        targets: [{ model: model.id, account: id }],
+        api: 'auto',
+        effort: 'default',
+        serviceTier: 'default',
+        strict: false,
+        targetParallel: 1,
+        sampleParallel: 1,
+        deadlineSeconds: 30,
+      },
+      [model],
+      'test',
+      accounts,
+    );
+    job.state = state;
+    const r = job.results[0];
+    r.state = state;
+    r.error = err ?? null;
+    r.samples = [
+      {
+        state: state === 'completed' ? 'complete' : 'failed',
+        text: reply,
+        raw_text: reply,
+        count: reply ? 1 : 0,
+        expected_count: 1,
+        first_byte_ms: 1,
+        response_model: 'wanted',
+        response_id: 'c1',
+        error: err ?? null,
+      },
+    ];
+    r.provenance = [{ session: 's1', requestedModel: model.id, sentAt: Date.now() }];
+    addAccountVerdicts(job);
+    return job;
+  };
+
+  const accCopy: Account[] = [{ id, name: id, provider: 'codex' }];
+  const noKaomoji = makeCiallo('Hello!');
+  expect(noKaomoji.results[0].verdict).toMatchObject({ automatic: 'degraded', probe: 'missed' });
+  expect(markFor(noKaomoji.results[0])).toBe('degraded');
+  await syncAliases(noKaomoji, accCopy, [], command);
+  expect(alias).toBe('🟠降智');
+
+  const noReply = makeCiallo('');
+  expect(noReply.results[0].verdict).toMatchObject({ automatic: 'failed', failure: 'rate' });
+  expect(markFor(noReply.results[0])).toBe('limited');
+  await syncAliases(noReply, accCopy, [], command);
+  expect(alias).toBe('🔴限流降智');
+
+  const quotaFail = makeCiallo('', 'failed', 'HTTP 429: insufficient_quota');
+  expect(quotaFail.results[0].verdict).toMatchObject({ automatic: 'failed', failure: 'quota' });
+  expect(markFor(quotaFail.results[0])).toBeUndefined();
+});

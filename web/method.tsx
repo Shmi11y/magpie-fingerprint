@@ -78,9 +78,9 @@ export function methodHint(method: TestMethod, locale: Locale) {
       'Compare three numeric samples to the reference bank.',
     ),
     ciallo: tr(
-      '新对话只发 ciallo。含颜文字算通过，仅反映回复风格。',
-      '新對話只發 ciallo。含顏文字算通過，僅反映回覆風格。',
-      'Fresh chat with just ciallo. Checks for a kaomoji, a style signal only.',
+      '新对话只发 ciallo。不回复判为限流，回复不含颜文字判为疑似降智，含颜文字为快测正常。',
+      '新對話只發 ciallo。不回覆判為限流，回覆不含顏文字判為疑似降智，含顏文字為快測正常。',
+      'Fresh chat with just ciallo. No reply flags rate limit; reply without kaomoji flags suspected degradation.',
     ),
     carwash: tr(
       '洗车店只有 50 米，检查能否按要求只答“开车”。',
@@ -269,9 +269,9 @@ export function ProbeReply({ result, locale }: { result: TargetResult; locale: L
                 'Quick check passed · Kaomoji detected',
               )
             : tr(
-                '待观察 · 未检出颜文字，建议交叉复核',
-                '待觀察 · 未檢出顏文字，建議交叉複核',
-                'No kaomoji · Cross-check with another test.',
+                '疑似降智 · 未检出颜文字',
+                '疑似降智 · 未檢出顏文字',
+                'Suspected degradation · No kaomoji detected',
               )}
         </p>
       )}

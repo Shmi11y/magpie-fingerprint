@@ -71,6 +71,13 @@ function reasonLabel(locale: Locale, verdict: AccountVerdict) {
       '三條指紋均符合。',
       'All three fingerprints matched.',
     );
+  if (verdict.reason === 'probe' && verdict.automatic === 'degraded')
+    return translate(
+      locale,
+      'Ciallo 快测回复不含颜文字，判定为疑似降智。',
+      'Ciallo 快測回覆不含顏文字，判定為疑似降智。',
+      'Ciallo reply contained no kaomoji; flagged as suspected degradation.',
+    );
   if (verdict.failure) return failureHints(locale)[verdict.failure];
   const reasons = {
     combined: [
@@ -145,10 +152,13 @@ export function VerdictBadge({
   const status = verdict.override?.status ?? verdict.automatic;
   if (method === 'ciallo' && verdict.probe && !verdict.override)
     return (
-      <span className={'verdict-badge ' + verdict.probe} title={reasonLabel(locale, verdict)}>
+      <span
+        className={'verdict-badge ' + (verdict.probe === 'passed' ? 'passed' : 'degraded')}
+        title={reasonLabel(locale, verdict)}
+      >
         {verdict.probe === 'passed'
           ? translate(locale, '快测正常', '快測正常', 'Quick check passed')
-          : translate(locale, '待观察', '待觀察', 'Watch')}
+          : translate(locale, '疑似降智', '疑似降智', 'Suspected degradation')}
       </span>
     );
   if (verdict.probe && !verdict.override)
@@ -981,8 +991,9 @@ export function AccountVerdicts({
                               status !== 'unavailable' &&
                               status !==
                                 (summary.verdict.failure ??
-                                  summary.verdict.probe ??
-                                  summary.verdict.automatic) &&
+                                  (summary.verdict.automatic === 'degraded'
+                                    ? 'degraded'
+                                    : (summary.verdict.probe ?? summary.verdict.automatic))) &&
                               !summary.verdict.override ? (
                               <span
                                 className={'verdict-badge ' + status}
@@ -1285,9 +1296,9 @@ export function AccountVerdicts({
         <p className="muted-line">
           {translate(
             locale,
-            '逐条对比指纹。任一有效样本首选型号与目标不符，标为🟠降智。有效样本不足三条或请求失败，标为🔴限流降智。无额度、取消、跳过保留原标记。三条全部匹配才恢复正常并清除异常备注。仅同步本机 Codex 账号。标签为筛查提示，具体原因见详情。',
-            '逐條比對指紋。任一有效樣本首選型號與目標不符，標為🟠降智。有效樣本不足三條或請求失敗，標為🔴限流降智。無額度、取消、略過保留原標記。三條全部符合才恢復正常並清除異常備註。僅同步本機 Codex 帳號。標籤供篩查，詳情保留原始原因。',
-            'One differing top candidate flags 🟠降智. Fewer than three valid samples or request failure flags 🔴限流降智. Exhausted quota, cancellations and skips preserve the last status. Three matches recover to normal and clear abnormal aliases. Local Codex only. See details for the actual cause.',
+            '逐条对比指纹。任一有效样本首选型号与目标不符，标为🟠降智；有效样本不足三条或请求失败，标为🔴限流降智。Ciallo 快测不回复判为请求限流并标为🔴限流降智，回复不含颜文字判为疑似降智并标为🟠降智。无额度、取消、跳过保留原标记。三条指纹全部匹配才恢复正常并清除异常备注。仅同步本机 Codex 账号。',
+            '逐條比對指紋。任一有效樣本首選型號與目標不符，標為🟠降智；有效樣本不足三條或請求失敗，標為🔴限流降智。Ciallo 快測不回覆判為請求限流並標為🔴限流降智，回覆不含顏文字判為疑似降智並標為🟠降智。無額度、取消、略過保留原標記。三條指紋全部符合才恢復正常並清除異常備註。僅同步本機 Codex 帳號。',
+            'One differing fingerprint flags 🟠降智; fewer than three valid samples or request failure flags 🔴限流降智. Ciallo quick checks flag no-reply as rate-limited (🔴限流降智) and replies without kaomoji as suspected degradation (🟠降智). Exhausted quota, cancellations and skips preserve the last status. Three fingerprint matches recover to normal and clear abnormal aliases. Local Codex only.',
           )}
         </p>
       </details>

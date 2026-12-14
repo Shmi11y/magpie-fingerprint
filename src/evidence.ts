@@ -126,7 +126,11 @@ export function summarize(points: Point[]) {
     if (normals >= 2) open = false;
   }
   let status: MonitorStatus =
-    v.automatic === 'failed' ? (v.failure ?? 'failed') : (v.probe ?? v.automatic);
+    v.automatic === 'failed'
+      ? (v.failure ?? 'failed')
+      : v.automatic === 'degraded'
+        ? 'degraded'
+        : (v.probe ?? v.automatic);
   let recovered = false;
   if (v.override) status = v.override.status;
   else if (v.automatic === 'normal' && open) {
@@ -149,7 +153,8 @@ export function summarize(points: Point[]) {
           ))
     )
       status = 'high';
-    else if (streak >= 2 || (open && previous?.automatic === 'normal')) status = 'volatile';
+    else if (!v.probe && (streak >= 2 || (open && previous?.automatic === 'normal')))
+      status = 'volatile';
   } else if (
     v.automatic === 'pending' &&
     v.reason === 'uncertain' &&
@@ -192,6 +197,7 @@ export function comparisons(jobs: Job[]) {
         !account ||
         !verdict ||
         verdict.override ||
+        verdict.probe ||
         result.state === 'cancelled' ||
         !['normal', 'degraded'].includes(verdict.automatic)
       )
