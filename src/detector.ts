@@ -298,6 +298,29 @@ export async function runJob(job: Job, deps: RunDeps): Promise<void> {
         (sample) =>
           sample.state === 'complete' || (!job.config.strict && sample.state === 'truncated'),
       );
+      // Score individual replies locally, including completed replies from an incomplete round.
+      if (
+        result.target.account &&
+        !result.probeMethod &&
+        deps.detector &&
+        !aborted &&
+        !cancelled &&
+        !mismatch
+      ) {
+        const detector = deps.detector;
+        const id = (s: string) => s.trim().toLowerCase().split('/').at(-1);
+        result.sampleLeaders = result.samples.map((sample) => {
+          if (sample.state !== 'complete') return null;
+          const one = detector.analyze(
+            [{ text: sample.text, expected_count: sample.expected_count }],
+            { strict: false },
+          );
+          if (!one.results?.length || !one.used_outputs) return null;
+          result.referenceFound =
+            one.results.filter((x) => id(x.model) === id(result.target.model)).length === 1;
+          return one.results[0].model;
+        });
+      }
       const strictInvalid =
         !result.probeMethod &&
         job.config.strict &&

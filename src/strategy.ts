@@ -28,6 +28,7 @@ export function combined(r: TargetResult, smart: boolean): AccountVerdict {
   if (!steps.length && r.skip) return { automatic: 'pending', reason: 'skipped' };
   const failure = steps.find((s) => s.verdict?.automatic === 'failed')?.verdict;
   if (failure) return failure;
+  if (fp?.sampleLeaders && fp.automatic === 'degraded') return {...fp};
   if (r.skip) return { automatic: 'pending', reason: 'combined', ...evidence };
   if (!smart && steps.length === 1 && steps[0].verdict) return steps[0].verdict;
   // Two distinct wrong answers are required. A style-only miss is weak evidence.
@@ -174,6 +175,7 @@ export async function executeStrategy(
         parent.steps!.push(step);
         parent.samples.push(...item.samples);
         parent.provenance.push(...item.provenance);
+        if (item.sampleLeaders) parent.sampleLeaders = item.sampleLeaders;
         if (item.analysis) parent.analysis = item.analysis;
         if (item.state !== 'completed') {
           parent.state = item.state;
@@ -221,7 +223,10 @@ export async function executeStrategy(
   for (const r of job.results) {
     if (ctx.signal.aborted && ['queued', 'running'].includes(r.state)) r.state = 'cancelled';
     else if ((multi || r.skip) && !['failed', 'cancelled'].includes(r.state)) r.state = 'completed';
-    if (multi) r.verdict = combined(r, smart);
+    if (multi) {
+      r.verdict = combined(r, smart);
+      if (r.sampleLeaders) r.verdict.sampleLeaders = r.sampleLeaders;
+    }
   }
   return ctx.signal.aborted || job.results.some((r) => r.state === 'cancelled')
     ? 'cancelled'

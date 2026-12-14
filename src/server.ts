@@ -8,6 +8,7 @@ import {
   type Detector,
 } from '../vendor/lmfpd-sdk/index.js';
 import { options, type Options } from './config';
+import { syncAliases } from './aliases';
 import { Gateway, accountHeader } from './gateway';
 import { executeStrategy } from './strategy';
 import { quotaChange } from './quota';
@@ -681,6 +682,14 @@ export async function startServer(input: Options = {}) {
       job.finishedAt = new Date().toISOString();
       addAccountVerdicts(job);
       const prior = store.list().filter((j) => j.id !== job.id);
+      if (
+        opt.syncAliases &&
+        !opt.demo &&
+        !controller.signal.aborted &&
+        /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(opt.gateway)
+      ) {
+        await syncAliases(job, accounts, prior);
+      }
       job.changes = changesFor(job, prior);
       const scheduled = job.preset?.id === ACCOUNT_MONITOR_ID;
       // The first scheduled round also reports existing issues seen only in manual history.

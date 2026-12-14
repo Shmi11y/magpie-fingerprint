@@ -1,8 +1,8 @@
-# Magpie Fingerprint
+# 模型指纹检测
 
 [English](README.md) · [Magpie](https://github.com/yetone/magpie) · [lm-detector](https://github.com/Ikaleio/lm-detector)
 
-本仓库基于 [KaranocaVe/magpie-fingerprint](https://github.com/KaranocaVe/magpie-fingerprint) 修改，增加了多账号对照、账号自动监测和一键清空历史。
+在 Magpie 中检测账号是否降智。通过逐次模型指纹比对和推理测试筛查异常，支持多账号对比、自动巡检与 Codex 账号备注同步。
 
 在 Magpie 内检查疑似模型替换：比较不同渠道的同名模型，或在服务变化后重新采样。复用已有登录与网关配置，基于 `lmfpd-sdk` 的数字指纹展示参考库中的相近候选，为核查保留证据。候选排名不能单独证明模型身份。
 
@@ -21,10 +21,10 @@
 安装前先停用原版 Fingerprint，再在 Magpie 的「插件」中添加本 GitHub 仓库。项目已包含构建产物。
 
 ```sh
-magpie plugin add github:Shmi11y/magpie-fingerprint
+magpie plugin add github:Shmi11y/magpie-model-fingerprint
 ```
 
-需要支持 `page.service` 的当前 Magpie 版本和 Bun 1.4.2+。启用后，从侧栏「模型指纹」或 provider 菜单「检测指纹」进入。
+需要支持 `page.service` 的当前 Magpie 版本和 Bun 1.4.2+。启用后，从侧栏「模型指纹检测」或 provider 菜单「检测指纹」进入。
 
 ## 检测方式
 
@@ -113,7 +113,15 @@ magpie plugin add github:Shmi11y/magpie-fingerprint
 
 总览页和采样视图参考 [Magpie Fingerprint Lab](https://github.com/2010384626/Magpie-Fingerprint-Lab/blob/main/README_zh.md)。可以搜索账号或模型，也可以选择「仅看异常」。点开有记录的账号可切换模型、修改标记或查看趋势。可选择 24 小时、7 天、30 天或全部历史，点选柱条查看对应样本。柱高表示目标型号的库内概率，颜色表示当前判定（含人工改判）。小时分布只统计疑似降智次数。采样数字分布图按每条回复中已观察到的最大数分组，只用于展示。
 
-「检测历史」保留原始单轮结果。目标型号库内概率至少 75% 且排名第一，标为「正常」。目标不超过 10% 且另一个候选至少 80%，标为「疑似降智」。自动判定需要 3 条有效样本和参考库中的对应型号，结果反映指纹差异。缺少证据时标为「待确认」，采样或路由错误会显示「检测失败」。
+## 自动备注
+
+本机 Magpie 插件在手动检测、自动检测和复测结束后同步 Codex 账号备注。仅处理能唯一识别、实际发出请求的账号。账号已有自定义备注时，在前面添加标记，恢复后保留原文。
+
+- **降智**：参考库中有对应型号时，任一有效样本的首选型号不符即标记。智能检测判为疑似降智时也会标记。
+- **限流降智**：指纹检测不足三条有效样本，或请求失败且未确认额度耗尽。此标记优先于「降智」。单次快测不要求三条样本。
+- **恢复**：三条有效样本全部匹配才清除标记，包括手动填写的同名标记。无额度、取消或跳过时保留现有备注。演示与独立 CLI 不写备注。
+
+标记是筛查提示，不能证明限流或能力下降。历史详情保留逐次首选、整体排名、失败原因和同步状态。指纹排名只反映参考库内相似度。
 
 可在「总览」或历史详情里人工修改该轮标记，也可切回自动判定。原始结果和自动判断会保留在记录与 JSON 导出中。人工改判的交互参考 [gateway-ops](https://github.com/guliansheng/gateway-ops#分组降智测试)。
 
@@ -139,5 +147,9 @@ bun start
 指纹检测的每批任务保留其已加载的数据快照并记录 `builtAt`；远程参考库没有固定发布版本，也没有本地预置的哈希校验，备用源使用 `@latest`。概率只在参考库候选中分配，不能当成模型身份的证明。Magpie 的 middleware 和协议适配仍会生效；检测到实际 provider/model 变化时，该目标停止评分。固定账号可选，支持填写账号标识；已缓存的订阅账号可供补全。
 
 `bun start --demo` 提供独立的示例模式，不调用真实模型。任务被宿主重启打断后会标为「已中断」，保留已收到的回答。
+
+## 致谢
+
+感谢 [KaranocaVe](https://github.com/KaranocaVe/magpie-fingerprint) 开源原版 Magpie Fingerprint 插件，也感谢 [lm-detector](https://github.com/Ikaleio/lm-detector) 的贡献者提供指纹检测引擎。
 
 采用 MIT 许可证。第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

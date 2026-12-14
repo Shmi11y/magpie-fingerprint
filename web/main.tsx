@@ -772,7 +772,8 @@ function App() {
         <div className="lab-brand">
           <Fingerprint size={26} weight="duotone" />
           <div>
-            Fingerprint<small>v{boot?.version ?? buildVersion}</small>
+            {localize(t, '模型指纹检测', '模型指紋檢測', 'Model Fingerprint Detector')}
+            <small>v{boot?.version ?? buildVersion}</small>
           </div>
         </div>
         <nav
@@ -2600,13 +2601,18 @@ function About({ t, version }: { t: Text; version: string }) {
   return (
     <div className="about-page">
       <header className="about-heading">
-        <h2>Fingerprint</h2>
+        <h2>{localize(t, '模型指纹检测', '模型指紋檢測', 'Model Fingerprint Detector')}</h2>
         <div className="about-version">
           <span>{localize(t, '当前版本', '目前版本', 'Current version')}</span>
           <code>{version}</code>
         </div>
         <p>
-          {localize(t, '模型响应指纹检测', '模型回應指紋檢測', 'Model response fingerprinting')}
+          {localize(
+            t,
+            '通过模型指纹和推理测试检测账号是否降智。',
+            '透過模型指紋和推理測試檢測帳號是否降智。',
+            'Check for account degradation with model fingerprints and reasoning tests.',
+          )}
         </p>
       </header>
       <ul className="about-links">
@@ -2658,6 +2664,14 @@ function About({ t, version }: { t: Text; version: string }) {
           </li>
         ))}
       </ul>
+      <p className="about-version">
+        {localize(
+          t,
+          '感谢 KaranocaVe 开源原版 Magpie Fingerprint 插件，也感谢 lm-detector 的贡献者提供指纹检测引擎。',
+          '感謝 KaranocaVe 開源原版 Magpie Fingerprint 外掛，也感謝 lm-detector 的貢獻者提供指紋檢測引擎。',
+          'Thank you to KaranocaVe for the original Magpie Fingerprint plugin and to the lm-detector contributors for the fingerprinting engine.',
+        )}
+      </p>
     </div>
   );
 }

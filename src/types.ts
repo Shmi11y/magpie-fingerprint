@@ -171,6 +171,9 @@ export type VerdictReason =
   | 'run-failed'
   | 'cancelled';
 export interface AccountVerdict {
+  sampleLeaders?: (string | null)[];
+  aliasLabel?: '降智' | '限流降智' | '恢复';
+  aliasSync?: 'ok' | 'error' | 'ambiguous';
   probe?: ProbeOutcome;
   failure?: FailureKind;
   automatic: VerdictStatus;
@@ -180,6 +183,8 @@ export interface AccountVerdict {
   override?: { status: ManualVerdict; updatedAt: string };
 }
 export interface TargetResult {
+  sampleLeaders?: (string | null)[];
+  referenceFound?: boolean;
   strategy?: 'smart' | 'combo';
   steps?: Step[];
   grade?: Grade;

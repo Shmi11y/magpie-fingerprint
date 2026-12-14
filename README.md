@@ -1,8 +1,8 @@
-# Magpie Fingerprint
+# Model Fingerprint Detector · 模型指纹检测
 
 [简体中文](README.zh-CN.md) · [Magpie](https://github.com/yetone/magpie) · [lm-detector](https://github.com/Ikaleio/lm-detector)
 
-This fork adds multi-account testing, automatic account monitoring, and a clear-history action. Upstream is [KaranocaVe/magpie-fingerprint](https://github.com/KaranocaVe/magpie-fingerprint).
+Check for suspected account degradation in Magpie. Compare individual fingerprints and reasoning tests across accounts, schedule checks and sync Codex account labels.
 
 Investigate suspected model substitution directly in Magpie. Compare numeric
 response fingerprints across providers or repeat a run after a service changes.
@@ -28,10 +28,10 @@ for investigation, not proof of model identity.
 Disable the original Fingerprint plugin, then add this GitHub repository from **Plugins** or run the CLI command below. The built assets are included. Requires a current Magpie release with `page.service` support and Bun 1.4.2+.
 
 ```sh
-magpie plugin add github:Shmi11y/magpie-fingerprint
+magpie plugin add github:Shmi11y/magpie-model-fingerprint
 ```
 
-Open **Fingerprint** in the sidebar, or choose **Fingerprint** from a provider's menu.
+Open **Model Fingerprint Detector** in the sidebar, or choose **Model Fingerprint Detector** from a provider's menu.
 
 ## Test methods
 
@@ -103,7 +103,15 @@ Overview is the default landing page. Select an account to replace the attention
 
 The account status and sampling views draw on [Magpie Fingerprint Lab](https://github.com/2010384626/Magpie-Fingerprint-Lab). Search by account or model, or select **Issues only**. Expand an account to switch models, edit a verdict or view trends for 24 hours, 7 days, 30 days or all history. Bar heights encode target probabilities and colors reflect verdicts including manual overrides. Click a bar to inspect the run. The hourly chart counts suspected degradation. Sample histograms use the largest number observed so far in each reply and do not affect scoring.
 
-**History** preserves the original per-run verdicts. With three valid samples and an exact reference match, the target must rank first at 75% or higher to be marked **Normal**. The plugin marks **Suspected degradation** if the target is at or below 10% and another candidate leads at 80% or higher. These percentages come from the fingerprint reference bank. Weaker evidence is inconclusive, and sampling or routing errors are shown as failures.
+## Automatic account labels
+
+The local Magpie plugin syncs identifiable Codex accounts after manual checks, schedules and retests. Custom aliases are preserved after the label. Only requests actually sent are considered.
+
+- **降智** flags any individual top candidate differing from the referenced target, or suspected degradation in a smart check.
+- **限流降智** takes precedence for failed requests or fewer than three valid fingerprint samples, except confirmed quota exhaustion. Single quick checks do not require three samples.
+- Three matching fingerprints clear the label, including identical hand-written labels. Exhausted quota, skips and cancellations preserve existing aliases. Demo and standalone CLI runs never write aliases.
+
+These screening labels do not prove throttling or degradation. History retains individual candidates, aggregate ranking, error details and sync status.
 
 Edit the verdict on the account page or in the result details. A manual override applies to that run and can be reset. History and JSON exports retain the original automatic verdict and evidence. The override workflow is inspired by [gateway-ops](https://github.com/guliansheng/gateway-ops#分组降智测试).
 
@@ -161,5 +169,9 @@ tokenizers. `--demo` runs an isolated illustrative workflow without model calls.
 Magpie middleware and protocol adapters still apply. A changed actual provider/model
 invalidates that target's aggregate score. Account pinning is optional; it does not
 turn a routed channel into an upstream identity guarantee. Tokenizer probing is deferred.
+
+## Acknowledgments
+
+Thank you to [KaranocaVe](https://github.com/KaranocaVe/magpie-fingerprint) for the original Magpie Fingerprint plugin and to the [lm-detector](https://github.com/Ikaleio/lm-detector) contributors for the fingerprinting engine.
 
 MIT licensed. Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

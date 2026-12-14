@@ -29,12 +29,7 @@ import type {
   Target,
   VerdictStatus,
 } from '../src/types';
-import {
-  DEVIATION_MAX_EXPECTED,
-  DEVIATION_MIN_ALTERNATIVE,
-  MANUAL_VERDICTS,
-  NORMAL_MIN,
-} from '../src/verdict';
+import { MANUAL_VERDICTS } from '../src/verdict';
 import { AppMenu } from './AppMenu';
 import { ProviderPicker, resolveProvider } from './provider-picker';
 import type { Locale } from './locale';
@@ -61,6 +56,20 @@ function statusLabel(locale: Locale, status: VerdictStatus, failure?: FailureKin
 }
 
 function reasonLabel(locale: Locale, verdict: AccountVerdict) {
+  if (verdict.sampleLeaders && verdict.reason === 'different')
+    return translate(
+      locale,
+      '至少一条指纹与目标型号不符。',
+      '至少一條指紋與目標型號不符。',
+      'At least one fingerprint differs from the target.',
+    );
+  if (verdict.sampleLeaders && verdict.reason === 'match')
+    return translate(
+      locale,
+      '三条指纹均匹配。',
+      '三條指紋均符合。',
+      'All three fingerprints matched.',
+    );
   if (verdict.failure) return failureHints(locale)[verdict.failure];
   const reasons = {
     combined: [
@@ -200,6 +209,22 @@ export function VerdictEvidence({ verdict, locale }: { verdict: AccountVerdict; 
   return (
     <div className="verdict-evidence">
       <p>{reasonLabel(locale, verdict)}</p>
+      {verdict.sampleLeaders && (
+        <p>
+          {translate(locale, '逐次首选', '逐次首選', 'Top candidate per sample')} ·{' '}
+          {verdict.sampleLeaders.map((x, i) => i + 1 + '. ' + (x || '—')).join(' / ')}
+        </p>
+      )}
+      {verdict.aliasLabel && (
+        <p>
+          {translate(locale, '账号备注', '帳號備註', 'Account label')} · {verdict.aliasLabel} ·{' '}
+          {verdict.aliasSync === 'ok'
+            ? translate(locale, '已同步', '已同步', 'Synced')
+            : verdict.aliasSync === 'error'
+              ? translate(locale, '写入失败', '寫入失敗', 'Write failed')
+              : translate(locale, '未同步', '未同步', 'Not synced')}
+        </p>
+      )}
       {verdict.expected && verdict.best && (
         <p>
           {translate(locale, '库内概率', '庫內機率', 'Within-bank probability')} ·{' '}
@@ -1134,9 +1159,9 @@ export function AccountVerdicts({
         <p className="muted-line">
           {translate(
             locale,
-            `目标排名第一且库内概率至少 ${pct(NORMAL_MIN)}，标为正常。目标概率不超过 ${pct(DEVIATION_MAX_EXPECTED)} 且其他首选候选达到 ${pct(DEVIATION_MIN_ALTERNATIVE)}，标为疑似降智。两条规则都要求 3 个有效样本和匹配的参考型号。`,
-            `目標排名第一且庫內機率至少 ${pct(NORMAL_MIN)}，標為正常。目標機率不超過 ${pct(DEVIATION_MAX_EXPECTED)} 且其他首選候選達到 ${pct(DEVIATION_MIN_ALTERNATIVE)}，標為疑似降智。兩條規則都需要 3 個有效樣本和符合的參考型號。`,
-            `Normal requires the target to rank first at ${pct(NORMAL_MIN)} or higher. Suspected degradation requires a target probability of ${pct(DEVIATION_MAX_EXPECTED)} or lower and another lead candidate at ${pct(DEVIATION_MIN_ALTERNATIVE)} or higher. Both rules require three valid samples and a matching reference model.`,
+            '逐条对比指纹。任一有效样本首选型号与目标不符，标为降智。有效样本不足三条或请求失败，标为限流降智。无额度、取消、跳过不改备注。三条全部匹配才清除标记。仅同步本机 Codex 账号。标签为筛查提示，具体原因见详情。',
+            '逐條比對指紋。任一有效樣本首選型號與目標不符，標為降智。有效樣本不足三條或請求失敗，標為限流降智。無額度、取消、略過不改備註。三條全部符合才清除標記。僅同步本機 Codex 帳號。標籤供篩查，詳情保留原始原因。',
+            'One differing top candidate flags degradation. Fewer than three valid samples or request failure flags throttling and degradation. Exhausted quota, cancellations and skips leave aliases unchanged. Three matches clear the flag. Local Codex only. See details for the actual cause.',
           )}
         </p>
       </details>

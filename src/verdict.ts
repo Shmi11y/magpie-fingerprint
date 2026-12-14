@@ -24,6 +24,27 @@ export function assessAccount(result: TargetResult): AccountVerdict | undefined 
   if (result.provenance.some((item) => item.mismatch))
     return { automatic: 'failed', reason: 'route-mismatch' };
   if (result.state === 'cancelled') return { automatic: 'pending', reason: 'cancelled' };
+  const leaders = result.sampleLeaders;
+  if (leaders && result.state !== 'failed') {
+    if (leaders.length !== 3 || leaders.some((x) => !x))
+      return { automatic: 'failed', reason: 'run-failed', failure: failureForResult(result) };
+    if (!result.referenceFound) return { automatic: 'pending', reason: 'missing-reference' };
+    const different = leaders.some((x) => x && modelId(x) !== modelId(result.target.model));
+    const best = result.analysis?.results[0];
+    const expected = result.analysis?.results.find(
+      (x) => modelId(x.model) === modelId(result.target.model),
+    );
+    return {
+      automatic: different ? 'degraded' : 'normal',
+      reason: different ? 'different' : 'match',
+      ...(best && expected && probability(best.probability) && probability(expected.probability)
+        ? {
+            best: { model: best.model, probability: best.probability },
+            expected: { model: expected.model, probability: expected.probability },
+          }
+        : {}),
+    };
+  }
   if (result.state === 'failed')
     return { automatic: 'failed', reason: 'run-failed', failure: failureForResult(result) };
   if (result.probeMethod) {
@@ -86,6 +107,8 @@ export function addAccountVerdicts(job: Job) {
       )
         result.grade = gradeReply(result.probeMethod, result.samples[0].text, job.config.question);
       result.verdict = assessAccount(result);
+      if (result.verdict && result.sampleLeaders)
+        result.verdict.sampleLeaders = result.sampleLeaders;
     } else if (v.automatic === 'failed' && v.reason === 'run-failed' && !v.failure)
       v.failure = failureForResult(result);
   }

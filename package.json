@@ -1,7 +1,7 @@
 {
-  "name": "magpie-fingerprint",
-  "version": "1.0.0",
-  "description": "Check for suspected model substitution with numeric response fingerprints in Magpie, powered by lm-detector.",
+  "name": "magpie-model-fingerprint",
+  "version": "1.1.0",
+  "description": "Detect suspected account degradation in Magpie with model fingerprints, reasoning checks and automatic Codex account labels.",
   "type": "module",
   "license": "MIT",
   "main": "dist/plugin.js",
@@ -31,12 +31,12 @@
   "magpie": {
     "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMTY4NzdkIiBzdHJva2Utd2lkdGg9IjEuNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICA8cGF0aCBkPSJNNC4yIDEyYTcuOCA3LjggMCAwIDEgMTUuNiAwYzAgMy4xLS40IDUuNS0xLjIgNy43Ii8+CiAgPHBhdGggZD0iTTIuMiAxMmE5LjggOS44IDAgMCAxIDIuMi02LjJNNy4xIDMuNUE5LjggOS44IDAgMCAxIDIxLjggMTIiLz4KICA8cGF0aCBkPSJNNy4zIDEyYTQuNyA0LjcgMCAwIDEgOS40IDBjMCA0LjEtLjcgNy4xLTEuOSA5LjMiLz4KICA8cGF0aCBkPSJNMTAuNCAxMmExLjYgMS42IDAgMCAxIDMuMiAwYzAgNC0uOCA3LjUtMi4zIDkuOE03LjMgMTUuMWMtLjIgMi4yLS44IDQuMi0xLjcgNS45TTQuMiAxNS40Yy0uMiAxLjItLjUgMi4zLTEgMy4zIi8+Cjwvc3ZnPgo=",
     "page": {
-      "title": "Fingerprint",
+      "title": "Model Fingerprint Detector",
       "titles": {
-        "zh": "模型指纹",
-        "zh-TW": "模型指紋",
-        "ja": "モデル指紋",
-        "de": "Modell-Fingerabdruck"
+        "zh": "模型指纹检测",
+        "zh-TW": "模型指紋檢測",
+        "ja": "モデル指紋検査",
+        "de": "Modell-Fingerabdrucktest"
       },
       "file": "page/index.html",
       "icon": "page/icon.svg",
@@ -49,7 +49,7 @@
       {
         "id": "fingerprint",
         "menu": "provider",
-        "title": "Fingerprint",
+        "title": "Model Fingerprint Detector",
         "titles": {
           "zh": "检测指纹",
           "zh-TW": "檢測指紋",
@@ -77,10 +77,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Shmi11y/magpie-fingerprint.git"
+    "url": "https://github.com/Shmi11y/magpie-model-fingerprint.git"
   },
   "author": "KaranocaVe (https://github.com/KaranocaVe)",
-  "homepage": "https://github.com/Shmi11y/magpie-fingerprint#readme",
+  "homepage": "https://github.com/Shmi11y/magpie-model-fingerprint#readme",
   "keywords": [
     "magpie",
     "magpie-page",
