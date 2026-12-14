@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Magpie](https://github.com/yetone/magpie) · [lm-detector](https://github.com/Ikaleio/lm-detector)
 
-Check for suspected account degradation in Magpie. Compare individual fingerprints and reasoning tests across accounts, schedule checks and sync Codex account labels.
+Check for suspected account degradation in Magpie. Compare individual fingerprints and reasoning tests across accounts, schedule checks and track independent account status badges.
 
 Investigate suspected model substitution directly in Magpie. Compare numeric
 response fingerprints across providers or repeat a run after a service changes.
@@ -103,15 +103,16 @@ Overview is the default landing page. Select an account to replace the attention
 
 The account status and sampling views draw on [Magpie Fingerprint Lab](https://github.com/2010384626/Magpie-Fingerprint-Lab). Search by account or model, or select **Issues only**. Expand an account to switch models, edit a verdict or view trends for 24 hours, 7 days, 30 days or all history. Bar heights encode target probabilities and colors reflect verdicts including manual overrides. Click a bar to inspect the run. The hourly chart counts suspected degradation. Sample histograms use the largest number observed so far in each reply and do not affect scoring.
 
-## Automatic account labels
+## Account status badges
 
-The local Magpie plugin syncs identifiable Codex accounts after manual checks, schedules and retests. Custom aliases are preserved after the label. Only requests actually sent are considered.
+The plugin tracks per-account detection status independently in local plugin storage, bound to each account's provider and identity rather than writing to Magpie account aliases. Reordering or switching accounts preserves status, and custom remarks stay untouched.
 
-- **降智** flags any individual top candidate differing from the referenced target, or suspected degradation in a smart check.
-- **限流降智** takes precedence for failed requests or fewer than three valid fingerprint samples, except confirmed quota exhaustion. Single quick checks do not require three samples.
-- Three matching fingerprints clear the label, including identical hand-written labels. Exhausted quota, skips and cancellations preserve existing aliases. Demo and standalone CLI runs never write aliases.
+- **Account status panel**: Appears above **Advanced** in Magpie's provider settings window and in the **Overview** list, with search and a **Flagged** filter.
+- **降智 / Degraded**: Flags any individual top candidate differing from the referenced target, or suspected degradation in a smart check.
+- **限流降智 / Limited**: Takes precedence for failed requests or fewer than three valid fingerprint samples, except confirmed quota exhaustion. Single quick checks do not require three samples.
+- **正常 / Normal (Recovery)**: Accounts flagged as degraded or limited run three fingerprint samples directly during smart rechecks. Three matching samples update the badge to **Normal**. Exhausted quota, skips, cancellations and demo runs preserve the previous status. Legacy `降智` / `限流降智` Codex aliases are read only as an initial fallback until a recorded result replaces them.
 
-These screening labels do not prove throttling or degradation. History retains individual candidates, aggregate ranking, error details and sync status.
+These screening badges do not prove throttling or degradation. History retains individual candidates, aggregate ranking and error details.
 
 Edit the verdict on the account page or in the result details. A manual override applies to that run and can be reset. History and JSON exports retain the original automatic verdict and evidence. The override workflow is inspired by [gateway-ops](https://github.com/guliansheng/gateway-ops#分组降智测试).
 

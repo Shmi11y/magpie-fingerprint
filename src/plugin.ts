@@ -4,7 +4,7 @@ let instance: ReturnType<typeof startManagedService> | undefined;
 export default {
   id: 'magpie-model-fingerprint',
   server: async (_input: unknown, opts: Options = {}) => {
-    instance ??= startManagedService({ ...opts, syncAliases: opts.syncAliases !== false }).catch(
+    instance ??= startManagedService(opts).catch(
       (error) => {
         instance = undefined;
         throw error;

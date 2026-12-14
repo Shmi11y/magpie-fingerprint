@@ -11,7 +11,9 @@ export interface Model {
   efforts: string[];
   nativeEndpoints: string[];
 }
+export type Badge = 'normal' | 'degraded' | 'limited';
 export interface Account {
+  badge?: Badge;
   quota?: QuotaSnapshot;
   id: string;
   name: string;

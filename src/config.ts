@@ -1,7 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 export interface Options {
-  syncAliases?: boolean;
   port?: number;
   gateway?: string;
   apiKey?: string;
@@ -34,7 +33,6 @@ export function options(
   const port = input.port ?? Number(process.env.MAGPIE_FINGERPRINT_PORT || 4388);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid service port.');
   return {
-    syncAliases: input.syncAliases === true,
     port,
     gateway,
     apiKey: input.apiKey || process.env.MAGPIE_FINGERPRINT_API_KEY || '',

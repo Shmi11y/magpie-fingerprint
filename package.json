@@ -1,7 +1,7 @@
 {
   "name": "magpie-model-fingerprint",
-  "version": "1.1.1",
-  "description": "Detect suspected account degradation in Magpie with model fingerprints, reasoning checks and automatic Codex account labels.",
+  "version": "1.2.0",
+  "description": "Detect suspected account degradation in Magpie with model fingerprints, reasoning checks and independent account status badges.",
   "type": "module",
   "license": "MIT",
   "main": "dist/plugin.js",
@@ -45,6 +45,14 @@
         "option": "port"
       }
     },
+    "panels": [
+      {
+        "slot": "provider",
+        "file": "page/status.html",
+        "title": "Account status",
+        "titles": { "zh": "账号检测状态", "zh-TW": "帳號檢測狀態" }
+      }
+    ],
     "actions": [
       {
         "id": "fingerprint",

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { StatusPanel } from './panel';
+import type { Row } from './badge';
 import { createRoot } from 'react-dom/client';
 import { homepage, version as buildVersion } from '../package.json';
 import {
@@ -2675,4 +2677,16 @@ function About({ t, version }: { t: Text; version: string }) {
     </div>
   );
 }
-createRoot(document.getElementById('root')!).render(<App />);
+const panel = new URLSearchParams(location.search).get('panel') === 'status';
+if (panel) {
+  document.documentElement.classList.add('fp-compact');
+  document.documentElement.dataset.theme = window.__FINGERPRINT__?.theme || 'light';
+}
+const readStatus = () =>
+  api<{ accounts: Row[]; error: boolean }>(
+    '/api/account-status?provider=' +
+      encodeURIComponent(window.__FINGERPRINT__?.initialProvider || ''),
+  );
+createRoot(document.getElementById('root')!).render(
+  panel ? <StatusPanel get={readStatus} /> : <App />,
+);

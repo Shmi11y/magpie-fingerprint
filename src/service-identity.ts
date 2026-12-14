@@ -86,7 +86,6 @@ function identitySalt(dataDir: string) {
 export function serviceIdentity(input: Options = {}) {
   const opt = options(input);
   const configuration = {
-    syncAliases: opt.syncAliases,
     gateway: opt.gateway,
     apiKey: opt.apiKey,
     dataDir: resolve(opt.dataDir),

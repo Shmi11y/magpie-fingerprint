@@ -28,7 +28,7 @@ export function combined(r: TargetResult, smart: boolean): AccountVerdict {
   if (!steps.length && r.skip) return { automatic: 'pending', reason: 'skipped' };
   const failure = steps.find((s) => s.verdict?.automatic === 'failed')?.verdict;
   if (failure) return failure;
-  if (fp?.sampleLeaders && fp.automatic === 'degraded') return {...fp};
+  if (fp?.sampleLeaders && (fp.automatic === 'degraded' || fp.automatic === 'normal')) return {...fp};
   if (r.skip) return { automatic: 'pending', reason: 'combined', ...evidence };
   if (!smart && steps.length === 1 && steps[0].verdict) return steps[0].verdict;
   // Two distinct wrong answers are required. A style-only miss is weak evidence.
@@ -189,8 +189,22 @@ export async function executeStrategy(
   if (smart) {
     await stage('ciallo', job.results);
     const previous = seriesByAccount(ctx.history ?? []);
+    const flagged = new Set(
+      job.results.filter((r) =>
+        ctx.accounts.some(
+          (a) =>
+            a.id === r.target.account &&
+            a.provider === r.target.model.split('/')[0] &&
+            (a.badge === 'limited' || a.badge === 'degraded'),
+        ),
+      ),
+    );
     const review = job.results.filter((r) => {
       if (!alive(r)) return false;
+      if (flagged.has(r)) {
+        r.recheck = true;
+        return false;
+      }
       if (r.steps?.[0]?.verdict?.probe === 'missed') return true;
       const prior =
         previous
@@ -215,7 +229,9 @@ export async function executeStrategy(
     for (const id of roundChecks(job.roundId, random)) await stage(id, review);
     await stage(
       'fingerprint',
-      review.filter((r) => r.steps?.some((s) => s.grade && s.grade.score < 100)),
+      job.results.filter(
+        (r) => flagged.has(r) || r.steps?.some((s) => s.grade && s.grade.score < 100),
+      ),
     );
   } else if (multi) {
     for (const id of config.selectedTests!) await stage(id, job.results);

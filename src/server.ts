@@ -8,7 +8,7 @@ import {
   type Detector,
 } from '../vendor/lmfpd-sdk/index.js';
 import { options, type Options } from './config';
-import { syncAliases } from './aliases';
+import { Badges, stripLegacyLabel } from './badges';
 import { Gateway, accountHeader } from './gateway';
 import { executeStrategy } from './strategy';
 import { quotaChange } from './quota';
@@ -87,6 +87,7 @@ export async function startServer(input: Options = {}) {
   const budget = new RequestBudget(
     join(opt.dataDir, opt.demo ? 'demo-request-counts.json' : 'request-counts.json'),
   );
+  const badges = new Badges(join(opt.dataDir,opt.demo?'demo-badges.json':'account-badges.json'));
   const local = new LocalData(opt.dataDir, !!opt.demo);
   const gateway = new Gateway(opt.gateway, opt.apiKey);
   const store = new Store(join(opt.dataDir, opt.demo ? 'demo-jobs' : 'jobs'));
@@ -261,7 +262,7 @@ export async function startServer(input: Options = {}) {
     try {
       const result = await gateway.catalog();
       models = result.models;
-      accounts = result.accounts;
+      accounts = badges.decorate(result.accounts);
       catalogError = '';
       return result;
     } catch (e) {
@@ -638,6 +639,7 @@ export async function startServer(input: Options = {}) {
       };
       finalState = await executeStrategy(job, {
         ...cat,
+        accounts:badges.decorate(cat.accounts),
         history: store.list().filter((j) => j.id !== job.id),
         run,
         budget,
@@ -669,7 +671,7 @@ export async function startServer(input: Options = {}) {
         }
       if (!opt.demo && job.results.some((r) => r.quota && r.provenance.some((p) => p.sentAt))) {
         const fresh = await gateway.cachedAccounts();
-        if (fresh.length) accounts = fresh;
+        if (fresh.length) accounts = badges.decorate(fresh);
         for (const r of job.results) {
           const a = fresh.find(
             (a) => a.id === r.target.account && a.provider === r.target.model.split('/')[0],
@@ -678,18 +680,12 @@ export async function startServer(input: Options = {}) {
           if (Number.isFinite(start)) r.quotaChange = quotaChange(r.quota, a?.quota, start);
         }
       }
-      job.state = controller.signal.aborted ? 'cancelled' : finalState;
-      job.finishedAt = new Date().toISOString();
+      const nextState = controller.signal.aborted ? 'cancelled' : finalState;
       addAccountVerdicts(job);
       const prior = store.list().filter((j) => j.id !== job.id);
-      if (
-        opt.syncAliases &&
-        !opt.demo &&
-        !controller.signal.aborted &&
-        /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(opt.gateway)
-      ) {
-        await syncAliases(job, accounts, prior);
-      }
+      await badges.record({ ...job, state: nextState }, accounts);
+      job.state = nextState;
+      job.finishedAt = new Date().toISOString();
       job.changes = changesFor(job, prior);
       const scheduled = job.preset?.id === ACCOUNT_MONITOR_ID;
       // The first scheduled round also reports existing issues seen only in manual history.
@@ -1153,7 +1149,24 @@ export async function startServer(input: Options = {}) {
           let response: Response;
           if (api) {
             const path = url.pathname;
-            if (path === '/api/bootstrap' && req.method === 'GET') {
+            if (path === '/api/account-status' && req.method === 'GET') {
+              const provider = url.searchParams.get('provider') || '';
+              const rows = opt.demo ? demoAccounts : await gateway.cachedAccounts();
+              const filtered = provider ? rows.filter((a) => a.provider === provider) : rows;
+              const now = Date.now();
+              response = json({
+                error: badges.error,
+                accounts: badges.decorate(filtered).map((a) => {
+                  const cleanName = stripLegacyLabel(a.name);
+                  return {
+                    id: a.id,
+                    ...(cleanName && cleanName !== a.id ? { name: cleanName } : {}),
+                    ...(a.badge ? { badge: a.badge } : {}),
+                    empty: a.quota?.state === 'empty' && a.quota.validUntil > now,
+                  };
+                }),
+              });
+            } else if (path === '/api/bootstrap' && req.method === 'GET') {
               const cat = await catalog();
               response = json({
                 version: VERSION,
@@ -1533,6 +1546,7 @@ export async function startServer(input: Options = {}) {
       ));
     await store.load();
     await budget.load();
+    await badges.load();
     retentionDays = await local.retention();
     await expireHistory();
     await presets.load();
@@ -1564,6 +1578,7 @@ export async function startServer(input: Options = {}) {
       while (active.size || creatingJob || clearingHistory) await Bun.sleep(20);
       await store.flush();
       await presets.flush();
+      await badges.flush();
       server.stop(true);
       transport.stop(true);
     },

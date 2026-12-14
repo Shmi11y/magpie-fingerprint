@@ -1,3 +1,4 @@
+import { StatusBadge, stripLegacyLabel } from './badge';
 import { seriesByAccount, Trend, score, statusOf } from './telemetry';
 import { accountHealth, performanceByResult, healthFlags, type HealthFlag } from '../src/health';
 import { HealthCells, HealthDetails, HealthRules, healthLabels } from './health';
@@ -768,7 +769,7 @@ export function AccountVerdicts({
                               ? tr('服务正常', '服務正常', 'Service OK')
                               : '—';
                   const expanded = detail === key;
-                  const name = account.name || account.id;
+                  const name = stripLegacyLabel(account.name) || account.id;
                   const modelName = (id: string) => id.slice(account.provider.length + 1);
                   const caption = tr('趋势与详情', '趨勢與詳情', 'Trend & details');
                   const timestamp = summary && new Date(summary.job.createdAt);
@@ -816,6 +817,7 @@ export function AccountVerdicts({
                                 </small>
                               )}
                               {name}
+                              {account.badge&&<StatusBadge badge={account.badge} locale={locale}/>}
                             </span>
                             <span className="status-model" title={primary}>
                               {quotaNow === 'empty' && (
@@ -997,7 +999,7 @@ export function AccountVerdicts({
           {currentRow
             ? (() => {
                 const { account, models, results, primary, statuses } = currentRow;
-                const name = account.name || account.id;
+                const name = stripLegacyLabel(account.name) || account.id;
                 const model = detailModel && models.includes(detailModel) ? detailModel : primary;
                 const modelName = (id: string) => id.slice(account.provider.length + 1);
                 const points = results?.get(model) ?? [];
@@ -1110,7 +1112,7 @@ export function AccountVerdicts({
                       setDetail(r.key);
                     }}
                   >
-                    <span>{r.account.name || r.account.id}</span>
+                    <span>{stripLegacyLabel(r.account.name) || r.account.id}</span>
                     <small
                       className={
                         'verdict-badge ' +
@@ -1159,9 +1161,9 @@ export function AccountVerdicts({
         <p className="muted-line">
           {translate(
             locale,
-            '逐条对比指纹。任一有效样本首选型号与目标不符，标为降智。有效样本不足三条或请求失败，标为限流降智。无额度、取消、跳过不改备注。三条全部匹配才清除标记。仅同步本机 Codex 账号。标签为筛查提示，具体原因见详情。',
-            '逐條比對指紋。任一有效樣本首選型號與目標不符，標為降智。有效樣本不足三條或請求失敗，標為限流降智。無額度、取消、略過不改備註。三條全部符合才清除標記。僅同步本機 Codex 帳號。標籤供篩查，詳情保留原始原因。',
-            'One differing top candidate flags degradation. Fewer than three valid samples or request failure flags throttling and degradation. Exhausted quota, cancellations and skips leave aliases unchanged. Three matches clear the flag. Local Codex only. See details for the actual cause.',
+            '逐条对比指纹。任一有效样本首选型号与目标不符，标为降智。有效样本不足三条或请求失败，标为限流降智。无额度、取消、跳过保留原标记。三条全部匹配才恢复正常。不修改账号备注。标签为筛查提示，具体原因见详情。',
+            '逐條比對指紋。任一有效樣本首選型號與目標不符，標為降智。有效樣本不足三條或請求失敗，標為限流降智。無額度、取消、略過保留原標記。三條全部符合才恢復正常。不修改帳號備註。標籤供篩查，詳情保留原始原因。',
+            'One differing top candidate flags degradation. Fewer than three valid samples or request failure flags throttling and degradation. Exhausted quota, cancellations and skips preserve the last status. Three matches clear the flag. Account aliases are unchanged. See details for the actual cause.',
           )}
         </p>
       </details>
