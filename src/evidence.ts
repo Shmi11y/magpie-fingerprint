@@ -1,25 +1,39 @@
 import type { AccountVerdict, Job, MonitorStatus, TargetResult } from './types';
+import { failureKinds } from './types';
 
 export type Point = { job: Job; result: TargetResult; verdict: AccountVerdict };
 const day = 86400000;
 export const MIN_BASELINE = 5;
 export const DROP = 0.3;
 export const needsReview = (status: string) =>
-  ['degraded', 'high', 'volatile', 'drift', 'recovering', 'failed'].includes(status);
+  [
+    'missed',
+    'degraded',
+    'high',
+    'volatile',
+    'drift',
+    'recovering',
+    'failed',
+    ...failureKinds,
+  ].includes(status);
 export const observed = (job: Job) => job.state === 'completed' || job.state === 'failed';
 
 // Header values are intentionally never stored. Do not assume equal names mean equal settings.
-function profile({ job, result }: Point) {
+export function profile({ job, result }: Point) {
   const c = job.config;
   return JSON.stringify([
     result.target.model,
+    c.method ?? 'fingerprint',
+    job.questionVersion,
+    c.question,
+    c.selectedTests,
     job.demo ?? false,
-    job.bank.builtAt,
+    c.method === 'smart' ? null : job.bank.builtAt,
     job.bank.sdk,
     result.api,
     c.effort,
     c.serviceTier,
-    c.strict,
+    result.probeMethod ? false : c.strict,
     c.headerNames?.length ? job.id : null,
   ]);
 }
@@ -70,6 +84,7 @@ export function comparableHistory(now: Point, prior: Point[]) {
   const key = profile(now);
   return prior.filter(
     (p) =>
+      !p.result.skip &&
       !p.verdict.override &&
       Date.parse(p.job.createdAt) >= at - 30 * day &&
       Date.parse(p.job.createdAt) <= at &&
@@ -81,7 +96,11 @@ export function comparableHistory(now: Point, prior: Point[]) {
 export function summarize(points: Point[]) {
   const now = points[0];
   const at = Date.parse(now.job.createdAt);
-  const history = comparableHistory(now, points.slice(1));
+  const comparable = comparableHistory(now, points.slice(1));
+  const history =
+    now.result.steps && ['degraded', 'normal'].includes(now.verdict.automatic)
+      ? comparable.filter((p) => p.verdict.automatic !== 'failed' && !p.verdict.probe)
+      : comparable;
   const week = baseline(history.filter((p) => Date.parse(p.job.createdAt) >= at - 7 * day));
   const month = baseline(history);
   const reference = week.median ?? month.median;
@@ -106,14 +125,30 @@ export function summarize(points: Point[]) {
     normals = s === 'normal' ? normals + 1 : 0;
     if (normals >= 2) open = false;
   }
-  let status: MonitorStatus = v.automatic;
+  let status: MonitorStatus =
+    v.automatic === 'failed' ? (v.failure ?? 'failed') : (v.probe ?? v.automatic);
   let recovered = false;
   if (v.override) status = v.override.status;
   else if (v.automatic === 'normal' && open) {
     if (normals === 0) status = 'recovering';
     else recovered = true;
   } else if (v.automatic === 'degraded') {
-    if (streak >= 2 && v.best?.model && previous.best?.model === v.best.model) status = 'high';
+    if (
+      streak >= 2 &&
+      v.best?.model &&
+      previous.best?.model === v.best.model &&
+      (!now.result.steps ||
+        recent
+          .slice(0, 2)
+          .every(
+            (p) =>
+              p.job.bank.builtAt === now.job.bank.builtAt &&
+              p.result.steps?.some(
+                (s) => s.method === 'fingerprint' && s.verdict?.automatic === 'degraded',
+              ),
+          ))
+    )
+      status = 'high';
     else if (streak >= 2 || (open && previous?.automatic === 'normal')) status = 'volatile';
   } else if (
     v.automatic === 'pending' &&

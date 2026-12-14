@@ -1,14 +1,86 @@
 import { MIN_BASELINE, DROP, summarize, type Point, type Comparison } from '../src/evidence';
 import type { Locale } from './locale';
+import { failureCauses } from '../src/failure';
+import type { FailureKind } from '../src/types';
 
 const lang = (locale: Locale) => (cn: string, tw: string, en: string) =>
   locale === 'en' ? en : locale === 'zh-Hant' ? tw : cn;
 export const pct = (p: number) =>
   p > 0 && p < 0.01 ? '<1%' : p > 0.99 && p < 1 ? '>99%' : Math.round(p * 100) + '%';
 
+export function failureLabels(locale: Locale): Record<FailureKind, string> {
+  const tr = lang(locale);
+  return {
+    quota: tr('额度耗尽', '額度耗盡', 'Quota exhausted'),
+    available429: tr('有额 429', '有額 429', '429 with quota'),
+    rate: tr('请求限流', '請求限流', 'Rate limited'),
+    overload: tr('服务过载', '服務過載', 'Overloaded'),
+    unavailable503: tr('服务 503', '服務 503', 'HTTP 503'),
+    timeout: tr('响应超时', '回應逾時', 'Timed out'),
+    blocked: tr('请求被拒', '請求被拒', 'Request blocked'),
+    limited: tr('限制待查', '限制待查', 'Unclear limit'),
+    mixed: tr('多种原因', '多種原因', 'Multiple causes'),
+  };
+}
+
+export function failureHints(locale: Locale): Record<FailureKind, string> {
+  const tr = lang(locale);
+  return {
+    unavailable503: tr(
+      'HTTP 503 服务暂不可用，可能过载或正在维护。',
+      'HTTP 503 服務暫不可用，可能過載或正在維護。',
+      'HTTP 503. The service may be overloaded or under maintenance.',
+    ),
+    available429: tr(
+      '收到 429，检测时缓存显示仍有额度，具体限制原因未知。',
+      '收到 429，檢測時快取顯示仍有額度，具體限制原因未知。',
+      '429 with quota left in the cached report. Exact cause unknown.',
+    ),
+    quota: tr(
+      '账号用量已达上限，额度恢复后再测。',
+      '帳號用量已達上限，額度恢復後再測。',
+      'Usage limit reached. Retest after quota resets.',
+    ),
+    rate: tr(
+      '请求触发速率限制，请降低并发或稍后复测。',
+      '請求觸發速率限制，請降低並行數或稍後複測。',
+      'Rate limited. Reduce concurrency or retry later.',
+    ),
+    overload: tr(
+      '上游服务过载，请稍后复测。',
+      '上游服務過載，請稍後複測。',
+      'Upstream overloaded. Retry later.',
+    ),
+    timeout: tr(
+      '请求超时，无法判断模型能力。',
+      '請求逾時，無法判斷模型能力。',
+      'Request timed out. Model quality is unknown.',
+    ),
+    blocked: tr(
+      '上游策略拒绝了采样请求。',
+      '上游政策拒絕了取樣請求。',
+      'Upstream policy blocked the sample.',
+    ),
+    limited: tr(
+      '仅收到 HTTP 429，无法区分额度耗尽与临时限流。',
+      '僅收到 HTTP 429，無法區分額度耗盡與暫時限流。',
+      'HTTP 429 alone cannot distinguish quota exhaustion from throttling.',
+    ),
+    mixed: tr(
+      '本轮采样有多种失败原因。',
+      '本輪取樣有多種失敗原因。',
+      'Samples failed for different reasons.',
+    ),
+  };
+}
+
 export function signals(locale: Locale) {
   const tr = lang(locale);
   return {
+    ...failureLabels(locale),
+    passed: tr('测试通过', '測試通過', 'Passed'),
+    missed: tr('未通过', '未通過', 'Missed'),
+    visual: tr('人工判断', '人工判斷', 'Manual review'),
     high: tr('高度疑似', '高度疑似', 'Strong signal'),
     volatile: tr('模型波动', '模型波動', 'Unstable'),
     recovering: tr('恢复中', '恢復中', 'Recovering'),
@@ -79,6 +151,8 @@ export function EvidencePanel({
         pct(b.max) +
         ')';
   const explanation = {
+    ...signals(locale),
+    ...failureHints(locale),
     high: tr(
       '连续两轮以上指向同一替代模型',
       '連續兩輪以上指向同一替代模型',
@@ -127,6 +201,13 @@ export function EvidencePanel({
             ? signals(locale).broad
             : explanation[s.status]}
       </strong>
+      {v.failure === 'mixed' && (
+        <div>
+          {failureCauses(points[0].result)
+            .map((k) => failureLabels(locale)[k])
+            .join(' · ')}
+        </div>
+      )}
       {v.best && (
         <div>
           {tr('最相似', '最相似', 'Closest')} · {v.best.model} {pct(v.best.probability)}{' '}

@@ -9,9 +9,14 @@ import {
 } from '../vendor/lmfpd-sdk/index.js';
 import { options, type Options } from './config';
 import { Gateway, accountHeader } from './gateway';
+import { executeStrategy } from './strategy';
+import { quotaChange } from './quota';
+import { readUsage, RequestBudget, retryTime } from './budget';
+import { cases } from './questions';
 import { Store } from './store';
 import { LocalData } from './local-data';
 import { boundedText, BodyTooLargeError } from './http';
+import { classifyFailure } from './failure';
 import { normalizeChatStream } from './sse';
 import { requestHeaders } from './request-headers';
 import {
@@ -78,6 +83,9 @@ type SampleTicket = {
 
 export async function startServer(input: Options = {}) {
   const opt = options(input);
+  const budget = new RequestBudget(
+    join(opt.dataDir, opt.demo ? 'demo-request-counts.json' : 'request-counts.json'),
+  );
   const local = new LocalData(opt.dataDir, !!opt.demo);
   const gateway = new Gateway(opt.gateway, opt.apiKey);
   const store = new Store(join(opt.dataDir, opt.demo ? 'demo-jobs' : 'jobs'));
@@ -103,6 +111,20 @@ export async function startServer(input: Options = {}) {
     creatingJob = false,
     clearingHistory = false;
   let historyRevision = 0;
+  let retentionDays = 0;
+  async function expireHistory() {
+    if (!retentionDays) return;
+    for (const j of store.list()) {
+      if (
+        isTerminal(j) &&
+        !active.has(j.id) &&
+        Date.parse(j.finishedAt ?? j.createdAt) < Date.now() - retentionDays * 86400000
+      ) {
+        await store.remove(j.id);
+        historyRevision++;
+      }
+    }
+  }
   let monitorRunning = false;
   let scheduleTimer: ReturnType<typeof setTimeout> | undefined;
   let scheduleAttempt: Promise<void> | undefined;
@@ -297,6 +319,7 @@ export async function startServer(input: Options = {}) {
         }[result.api];
         if (match![2] !== expected) throw new Error('Sample protocol does not match its job.');
         const startedAt = Date.now();
+        if (result.quota && result.quota.validUntil <= startedAt) delete result.quota;
         const headers = new Headers(
           gateway.headers({
             'X-Magpie-Session': provenance.session,
@@ -310,6 +333,7 @@ export async function startServer(input: Options = {}) {
           if (value) headers.set(name, value);
         }
         for (const [name, value] of Object.entries(ticket.headers)) headers.set(name, value);
+        provenance.sentAt = Date.now();
         const upstream = await fetch(`${gateway.url}/v1/${expected}`, {
           method: 'POST',
           headers,
@@ -318,6 +342,8 @@ export async function startServer(input: Options = {}) {
           redirect: 'error',
           timeout: false,
         });
+        if (upstream.status === 429 || upstream.status === 503)
+          provenance.retryAt = retryTime(upstream.headers.get('retry-after'));
         provenance.provider = upstream.headers.get('X-Magpie-Provider') || undefined;
         provenance.model = upstream.headers.get('X-Magpie-Model') || undefined;
         provenance.mismatch = !!(
@@ -325,7 +351,10 @@ export async function startServer(input: Options = {}) {
           (provenance.provider && provenance.provider !== result.target.model.split('/')[0])
         );
         if (!upstream.ok || !upstream.body) {
-          await upstream.body?.cancel();
+          provenance.httpStatus = upstream.status;
+          // Keep only a safe category, never forward or persist the gateway error body.
+          const detail = await boundedText(upstream, 16384).catch(() => '');
+          provenance.failure = classifyFailure(detail, upstream.status);
           await finish();
           return json(
             {
@@ -349,6 +378,8 @@ export async function startServer(input: Options = {}) {
             : upstream.body;
         const reader = responseBody.getReader();
         let lastEmit = 0;
+        let firstTextAt = 0;
+        let firstCount = 0;
         const decoder = new TextDecoder();
         const recordChunk = (bytes: Uint8Array) => {
           const sample = result.samples[index];
@@ -359,6 +390,7 @@ export async function startServer(input: Options = {}) {
           sample.state = 'streaming';
           sample.first_byte_ms ??= Date.now() - startedAt;
           lineBuffer += decoder.decode(bytes, { stream: true });
+          const initialLength = text.length;
           let newline: number;
           while ((newline = lineBuffer.indexOf('\n')) >= 0) {
             const line = lineBuffer.slice(0, newline).trim();
@@ -366,6 +398,14 @@ export async function startServer(input: Options = {}) {
             if (!line.startsWith('data:')) continue;
             try {
               const event = JSON.parse(line.slice(5));
+              readUsage(provenance, event);
+              const error = event.response?.error ?? (event.type === 'error' ? event : event.error);
+              if (error) {
+                const status = event.status ?? error.status ?? event.error?.status;
+                if (Number.isInteger(status) && status >= 400 && status < 600)
+                  provenance.httpStatus = status;
+                provenance.failure ??= classifyFailure(error, provenance.httpStatus);
+              }
               const delta =
                 event.choices?.[0]?.delta?.content ??
                 (event.type === 'response.output_text.delta' ? event.delta : undefined) ??
@@ -378,7 +418,18 @@ export async function startServer(input: Options = {}) {
           if (text.length > 100000 || lineBuffer.length > 100000)
             throw new Error('Sample text exceeded the response limit.');
           sample.raw_text = text;
+          if (result.probeMethod) return;
           sample.count = parseNumbers(text).length;
+          if (text.length > initialLength) {
+            const now = Date.now();
+            if (!firstTextAt) {
+              firstTextAt = now;
+              firstCount = sample.count;
+            } else if (now - firstTextAt >= 250 && sample.count > firstCount) {
+              provenance.numbersPerSecond =
+                ((sample.count - firstCount) * 1000) / (now - firstTextAt);
+            }
+          }
           if (Date.now() - lastEmit > 150) {
             lastEmit = Date.now();
             emit(job);
@@ -389,6 +440,16 @@ export async function startServer(input: Options = {}) {
             try {
               const chunk = await reader.read();
               if (chunk.done) {
+                try {
+                  const tail = lineBuffer.trim().replace(/^data:\s*/, '');
+                  if (tail && tail !== '[DONE]') {
+                    const e = JSON.parse(tail);
+                    readUsage(provenance, e);
+                    if (e?.error) provenance.failure ??= classifyFailure(e.error);
+                  }
+                } catch {
+                  /* SSE comments and incomplete replies */
+                }
                 ended = true;
                 await finish();
                 out.close();
@@ -435,116 +496,162 @@ export async function startServer(input: Options = {}) {
     },
   });
 
-  async function launch(job: Job, engine?: Detector, headers: Record<string, string> = {}) {
+  async function launch(
+    root: Job,
+    cat: { models: Model[]; accounts: Account[] },
+    preloaded?: Detector,
+    headers: Record<string, string> = {},
+  ) {
+    const job = root;
     const controller = new AbortController();
+    let finalState: Job['state'] = 'failed';
     active.set(job.id, controller);
     const timer = setTimeout(
       () => controller.abort(new Error('Job deadline exceeded')),
       job.config.deadlineSeconds * 1000,
     );
     try {
-      if (opt.demo) {
-        job.demo = true;
-        job.state = 'running';
-        await persist(job);
-        for (const r of job.results) {
-          r.state = 'running';
-          for (let i = 0; i < 3; i++) {
-            if (controller.signal.aborted) break;
-            r.samples[i] = {
-              state: 'streaming',
-              text: '',
-              raw_text: '',
-              count: 0,
-              expected_count: job.challenges[i].expected_count,
-              first_byte_ms: 650,
-              response_model: r.target.model.split('/')[1],
-              response_id: 'demo',
-              error: null,
-            };
-            const count = job.challenges[i].expected_count;
-            const nums = Array.from(
-              { length: count },
-              (_, n) => 1 + ((n * 137 + n * n * 23 + i * 59) % 355),
-            );
-            for (let k = 1; k <= 4; k++) {
+      const run = async (job: Job, engine?: Detector) => {
+        if (opt.demo) {
+          job.demo = true;
+          job.state = 'running';
+          await persist(root);
+          for (const r of job.results) {
+            r.state = 'running';
+            for (let i = 0; i < job.challenges.length; i++) {
               if (controller.signal.aborted) break;
-              const partial = nums.slice(0, Math.floor((count * k) / 4));
-              r.samples[i].raw_text = partial.join(', ');
-              r.samples[i].count = partial.length;
-              emit(job);
-              await Bun.sleep(85);
-            }
-            r.samples[i] = {
-              ...r.samples[i],
-              state: 'complete',
-              text: nums.join(', '),
-              raw_text: nums.join(', '),
-              count: job.challenges[i].expected_count,
-            };
-            r.provenance[i] = {
-              session: `demo-${i}`,
-              requestedModel: r.target.model,
-              model: r.target.model,
-              provider: r.target.model.split('/')[0],
-            };
-            emit(job);
-          }
-          r.state = controller.signal.aborted ? 'cancelled' : 'completed';
-          r.analysis = controller.signal.aborted
-            ? null
-            : demoAnalysis(
-                r.target.model,
-                job.preset?.id === ACCOUNT_MONITOR_ID && r.target.account === 'demo-b',
+              if (r.probeMethod) {
+                const demoReplies: Partial<
+                  Record<NonNullable<TargetResult['probeMethod']>, string>
+                > = {
+                  custom: job.config.question?.answer || 'Demo reply',
+                  animation:
+                    '<svg viewBox="0 0 100 100"><circle r="8" cx="10" cy="50"><animateTransform attributeName="transform" type="translate" from="0 0" to="60 0" dur="3s" repeatCount="indefinite"/></circle></svg>',
+                  ciallo: 'Ciallo～(∠・ω< )⌒☆',
+                  carwash: '开车',
+                  candy: '21',
+                  format: '{"odd":[9,25]}',
+                  pelican:
+                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><text x="20" y="50">Demo SVG</text></svg>',
+                };
+                const reply =
+                  demoReplies[r.probeMethod] ??
+                  JSON.stringify(cases[r.probeMethod as keyof typeof cases]?.expected ?? {});
+                r.provenance[i].sentAt = Date.now();
+                r.samples[i] = { ...r.samples[i], state: 'complete', text: reply, raw_text: reply };
+                continue;
+              }
+              r.samples[i] = {
+                state: 'streaming',
+                text: '',
+                raw_text: '',
+                count: 0,
+                expected_count: job.challenges[i].expected_count,
+                first_byte_ms: 650,
+                response_model: r.target.model.split('/')[1],
+                response_id: 'demo',
+                error: null,
+              };
+              const count = job.challenges[i].expected_count;
+              const nums = Array.from(
+                { length: count },
+                (_, n) => 1 + ((n * 137 + n * n * 23 + i * 59) % 355),
               );
-          await persist(job);
-          if (controller.signal.aborted) break;
+              for (let k = 1; k <= 4; k++) {
+                if (controller.signal.aborted) break;
+                const partial = nums.slice(0, Math.floor((count * k) / 4));
+                r.samples[i].raw_text = partial.join(', ');
+                r.samples[i].count = partial.length;
+                emit(root);
+                await Bun.sleep(85);
+              }
+              r.samples[i] = {
+                ...r.samples[i],
+                state: 'complete',
+                text: nums.join(', '),
+                raw_text: nums.join(', '),
+                count: job.challenges[i].expected_count,
+              };
+              r.provenance[i] = {
+                sentAt: Date.now(),
+                session: `demo-${i}`,
+                requestedModel: r.target.model,
+                model: r.target.model,
+                provider: r.target.model.split('/')[0],
+              };
+              emit(root);
+            }
+            r.state = controller.signal.aborted ? 'cancelled' : 'completed';
+            r.analysis =
+              controller.signal.aborted || r.probeMethod
+                ? null
+                : demoAnalysis(
+                    r.target.model,
+                    job.preset?.id === ACCOUNT_MONITOR_ID && r.target.account === 'demo-b',
+                  );
+            await persist(root);
+            if (controller.signal.aborted) break;
+          }
+          job.state = controller.signal.aborted ? 'cancelled' : 'completed';
+          job.finishedAt = new Date().toISOString();
+        } else {
+          if (!engine && !job.results[0]?.probeMethod)
+            throw new Error(bankError || 'Reference data is not loaded.');
+          await runJob(job, {
+            detector: engine,
+            signal: controller.signal,
+            sampleEndpoint: (result, index) => {
+              const id = uuid();
+              let finish!: () => void;
+              const done = new Promise<void>((r) => {
+                finish = r;
+              });
+              const ticket: SampleTicket = {
+                job: root,
+                result,
+                index,
+                secret: randomBytes(32).toString('hex'),
+                controller,
+                used: false,
+                done,
+                finish,
+                headers,
+              };
+              tickets.set(id, ticket);
+              return {
+                baseUrl: `http://127.0.0.1:${transport.port}/sample/${id}/v1`,
+                apiKey: ticket.secret,
+              };
+            },
+            afterSample: async (result, index) => {
+              const entry = [...tickets.values()].find(
+                (t) => t.job === root && t.result === result && t.index === index,
+              );
+              if (entry?.used) await Promise.race([entry.done, Bun.sleep(3500)]);
+            },
+            onUpdate: () => {
+              if (!isTerminal(job)) return root.results[0]?.steps ? emit(root) : persist(root);
+            },
+          });
         }
-        job.state = controller.signal.aborted ? 'cancelled' : 'completed';
-        job.finishedAt = new Date().toISOString();
-      } else {
-        if (!engine) throw new Error(bankError || 'Reference data is not loaded.');
-        await runJob(job, {
-          detector: engine,
-          signal: controller.signal,
-          sampleEndpoint: (result, index) => {
-            const id = uuid();
-            let finish!: () => void;
-            const done = new Promise<void>((r) => {
-              finish = r;
-            });
-            const ticket: SampleTicket = {
-              job,
-              result,
-              index,
-              secret: randomBytes(32).toString('hex'),
-              controller,
-              used: false,
-              done,
-              finish,
-              headers,
-            };
-            tickets.set(id, ticket);
-            return {
-              baseUrl: `http://127.0.0.1:${transport.port}/sample/${id}/v1`,
-              apiKey: ticket.secret,
-            };
-          },
-          afterSample: async (result, index) => {
-            const entry = [...tickets.values()].find(
-              (t) => t.job === job && t.result === result && t.index === index,
-            );
-            if (entry?.used) await Promise.race([entry.done, Bun.sleep(3500)]);
-          },
-          onUpdate: () => {
-            if (!isTerminal(job)) return persist(job);
-          },
-        });
-      }
+      };
+      finalState = await executeStrategy(job, {
+        ...cat,
+        history: store.list().filter((j) => j.id !== job.id),
+        run,
+        budget,
+        signal: controller.signal,
+        update: () => persist(root),
+        bank: async () => {
+          const loaded = preloaded ?? (await ensureDetector('cached'));
+          if (loaded) return loaded;
+          await checkBankUpdate(true);
+          return detector;
+        },
+      });
     } catch (e) {
-      job.state = controller.signal.aborted ? 'cancelled' : 'failed';
+      finalState = controller.signal.aborted ? 'cancelled' : 'failed';
       job.error = gateway.redact(e);
-      job.finishedAt = new Date().toISOString();
     } finally {
       clearTimeout(timer);
       if (controller.signal.aborted && !job.error)
@@ -559,6 +666,19 @@ export async function startServer(input: Options = {}) {
           r.state = 'cancelled';
           r.analysis = null;
         }
+      if (!opt.demo && job.results.some((r) => r.quota && r.provenance.some((p) => p.sentAt))) {
+        const fresh = await gateway.cachedAccounts();
+        if (fresh.length) accounts = fresh;
+        for (const r of job.results) {
+          const a = fresh.find(
+            (a) => a.id === r.target.account && a.provider === r.target.model.split('/')[0],
+          );
+          const start = Math.min(...r.provenance.map((p) => p.sentAt ?? Infinity));
+          if (Number.isFinite(start)) r.quotaChange = quotaChange(r.quota, a?.quota, start);
+        }
+      }
+      job.state = controller.signal.aborted ? 'cancelled' : finalState;
+      job.finishedAt = new Date().toISOString();
       addAccountVerdicts(job);
       const prior = store.list().filter((j) => j.id !== job.id);
       job.changes = changesFor(job, prior);
@@ -567,14 +687,14 @@ export async function startServer(input: Options = {}) {
       if (scheduled && job.state === 'completed') {
         const monitored = latestChecks(prior.filter((j) => j.preset?.id === ACCOUNT_MONITOR_ID));
         for (const r of job.results) {
-          const to = r.verdict?.automatic;
+          const to = r.verdict?.probe ?? r.verdict?.automatic;
           if (
             to &&
             issue(to) &&
             !monitored.has(pairKey(r.target)) &&
             !job.changes.some((c) => c.resultId === r.id)
           )
-            job.changes.push({ resultId: r.id, to });
+            job.changes.push({ resultId: r.id, to: r.verdict?.failure ?? to });
         }
       }
       if (
@@ -618,14 +738,21 @@ export async function startServer(input: Options = {}) {
     }
     // Reject malformed targets before allowing any reference download.
     const job = createJob(config, cat.models, '', cat.accounts);
+    // The saved daily cap applies to quick checks and manual retries as well.
+    const cap = presets.get(ACCOUNT_MONITOR_ID)?.config.accountLimit;
+    if (cap) job.config.accountLimit = Math.min(cap, job.config.accountLimit || cap);
     if (Object.keys(headers).length) job.config.headerNames = Object.keys(headers);
-    let engine = await ensureDetector('cached');
-    if (!opt.demo && !engine) {
+    const needsBank =
+      !job.results[0]?.probeMethod &&
+      !job.results[0]?.steps &&
+      job.results.some((r) => r.quota?.state !== 'empty');
+    let engine = needsBank ? await ensureDetector('cached') : undefined;
+    if (needsBank && !opt.demo && !engine) {
       await checkBankUpdate(true);
       engine = detector;
     }
     if (closed) throw new RequestError('Plugin service stopped', 503);
-    if (!opt.demo && !engine)
+    if (needsBank && !opt.demo && !engine)
       throw new RequestError(
         bankError ||
           (bankUpdate.state === 'failed' && bankUpdate.error) ||
@@ -636,7 +763,7 @@ export async function startServer(input: Options = {}) {
       if (presets.get(preset.id) !== preset) return;
       job.preset = { id: preset.id, name: preset.name };
     }
-    job.bank.builtAt = opt.demo ? 'Demo reference data' : engine!.builtAt;
+    job.bank.builtAt = !needsBank ? '' : opt.demo ? 'Demo reference data' : engine!.builtAt;
     if (round) {
       job.roundId = round.id;
       job.targeted = round.targeted;
@@ -659,7 +786,7 @@ export async function startServer(input: Options = {}) {
     }
     store.jobs.set(job.id, job);
     historyRevision++;
-    const done = launch(job, engine, headers).catch((e) => {
+    const done = launch(job, cat, engine, headers).catch((e) => {
       job.state = 'failed';
       job.error = `Could not save task history: ${gateway.redact(e)}`;
       emit(job);
@@ -748,6 +875,7 @@ export async function startServer(input: Options = {}) {
   }
 
   async function runMonitor(preset: Preset, retry?: Set<string>) {
+    await expireHistory();
     const cat = await catalog();
     if (catalogError) throw new RequestError(catalogError, 503);
     const targets = monitorTargets(
@@ -777,7 +905,11 @@ export async function startServer(input: Options = {}) {
       const config = batchConfig(readSettings(preset.config), batch);
       const job = await queueJob(config, { preset, waitForFinish: true, cat, recycle, round });
       if (!job || job.state === 'cancelled') return [];
-      if (!retry && preset.policy?.recheck)
+      if (
+        !retry &&
+        preset.policy?.recheck &&
+        (!preset.config.method || preset.config.method === 'fingerprint')
+      )
         for (const r of job.results)
           if (
             job.changes?.some(
@@ -1016,12 +1148,14 @@ export async function startServer(input: Options = {}) {
               const cat = await catalog();
               response = json({
                 version: VERSION,
+                retentionDays,
                 monitorDraft: await local.draft(presets.get(ACCOUNT_MONITOR_ID)?.savedAt ?? 0),
                 demo: opt.demo,
                 ...cat,
                 jobs: store.list(),
                 presets: presets.list(),
                 historyRevision,
+                requestsToday: budget.today(),
                 monitorRunning,
                 bank: bankInfo(),
                 bankStatus: await bankStatus(),
@@ -1041,6 +1175,7 @@ export async function startServer(input: Options = {}) {
               response = json({
                 presets: presets.list(),
                 historyRevision,
+                requestsToday: budget.today(),
                 monitorRunning,
                 ...(!catalogError && models.length ? { catalog: { models, accounts } } : {}),
                 ...(url.searchParams.get('since') === String(historyRevision)
@@ -1065,6 +1200,19 @@ export async function startServer(input: Options = {}) {
               } finally {
                 managingData = false;
                 historyRevision++;
+              }
+            } else if (path === '/api/retention' && req.method === 'POST') {
+              if (busy() || monitorRunning)
+                throw new RequestError('Wait for the running batch.', 409);
+              managingData = true;
+              try {
+                const { days } = JSON.parse(await boundedText(req, 1024));
+                await local.setRetention(days);
+                retentionDays = days;
+                await expireHistory();
+                response = json({ days });
+              } finally {
+                managingData = false;
               }
             } else if (path === '/api/monitor' && req.method === 'POST') {
               if (managingData) throw new RequestError('Wait for the current operation.', 409);
@@ -1095,6 +1243,7 @@ export async function startServer(input: Options = {}) {
                 return json({ error: 'A detection batch is already running.' }, 409, cors);
               creatingJob = true;
               try {
+                await expireHistory();
                 if (Number(req.headers.get('content-length') || 0) > 16384)
                   return json({ error: 'Request too large' }, 413, cors);
                 const text = await boundedText(req, 16384);
@@ -1374,6 +1523,9 @@ export async function startServer(input: Options = {}) {
         () => false,
       ));
     await store.load();
+    await budget.load();
+    retentionDays = await local.retention();
+    await expireHistory();
     await presets.load();
     if (firstDemoLoad) {
       const job = demoHistory();

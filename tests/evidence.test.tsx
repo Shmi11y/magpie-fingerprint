@@ -132,6 +132,7 @@ test('a broad shift yields a single explanation instead of a list of account ale
     <AlertCenter jobs={[j, other]} locale="zh-Hans" onRead={async () => {}} />,
   );
   expect(html.match(/4\/4/g)).toHaveLength(1);
+  expect(html).toContain('状态变化 · 未读 1');
   expect(html.match(/标为已读/g)).toHaveLength(1);
   expect(html).toContain('claude-haiku-4.5');
   expect(html).not.toContain('sample 0');

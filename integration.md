@@ -59,9 +59,12 @@ upstream revision is documented in `THIRD_PARTY_NOTICES.md`.
 The service reads `GET /v1/models` for the text model catalog and
 `GET /v1/magpie/quotas?kept=1` for cached subscription account labels. The
 `kept=1` form does not ask vendors for a fresh quota reading. Account rows are
-projected to provider, user id, and display name (the account's alias, else
-its user) only; upstream credentials, balances, and raw quota records are never
-sent to the browser.
+projected to provider, user id, display name and, for Codex, an optional
+available/empty flag with cache read and expiry times. Each run retains its own
+snapshot. Credentials, exact balances and raw quota reports stay out of the browser.
+Expired or ambiguous snapshots do not establish availability. HTTP error bodies
+are bounded and classified locally. Only the category and HTTP status are added
+to provenance, along with numeric throughput when measurable.
 
 Gateway authentication uses `Authorization: Bearer <key>` when an API key is
 configured. Loopback Magpie normally needs no key. A remote gateway must be
@@ -166,9 +169,33 @@ Demo mode never calls a real gateway or model. Numeric first-release detection
 uses the pinned `lmfpd-sdk` 0.2.0 request/analyze flow; the SDK has no public
 tokenizer API. Each job retains its loaded reference snapshot and records
 `builtAt`; remote data is not version-pinned or verified against a locally
-pinned hash. Jobs use three common challenges per batch, bounded concurrency,
+pinned hash. Fingerprint jobs use three common challenges per batch, bounded concurrency,
 and explicit cancellation/limits.
 The detector reports model-family evidence, not identity authentication.
+
+The optional `method` in run and monitor settings defaults to `fingerprint`.
+The UI selects `smart` for new runs. Single methods `ciallo`, `carwash`, `ice`,
+`liars`, `format`, `candy`, `math`, `trace`, `zebra`, `ledger`, `schedule`,
+`pelican`, `animation` and `custom` each send one standalone prompt per
+target using the configured protocol and a fresh Magpie session.
+These jobs skip reference loading and numeric analysis. A completed answer
+has a separate `verdict.probe` value (`passed`, `missed` or `visual`).
+Check `result.probeMethod` and `verdict.probe` before reading the automatic
+fingerprint verdict. Transport failures retain the usual failure categories.
+
+For `custom`, supply `question: {prompt, rule, answer}` with rule `exact`,
+`contains`, `json` or `manual`. For `combo`, supply unique `selectedTests`
+from the single methods including `fingerprint`. Smart runs use `auditPercent`
+(0–100, default 10) and issue 1, 3 or 6 requests. Inspect `result.steps`
+for sample ranges, grades and per-stage verdicts. Compare `questionVersion`
+and settings before interpreting history. A missing kaomoji is weak evidence.
+
+`accountLimit` (0–10000) caps daily requests per provider/account. The lower
+nonzero run or saved schedule cap applies. Reservations and cooldowns persist
+separately from history. Check `result.skip` for `quota`, `budget`, `cooldown`
+or `bank`. Token usage is optional per provenance entry. Quota changes are
+cached percentage-point differences and may include unrelated traffic.
+`POST /api/retention` accepts `{days}` (0 disables, 1–3650 enables deletion).
 
 ## Options and persistence
 

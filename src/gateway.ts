@@ -1,5 +1,6 @@
 import type { Account, Model, Provenance } from './types';
 import { boundedText } from './http';
+import { quotaSnapshot } from './quota';
 /**
  * X-Magpie-Account's value for an account. A header value is ASCII on the
  * wire and fetch refuses to send any other, so a name that isn't (北冥,
@@ -77,6 +78,9 @@ export class Gateway {
           ? m.native_endpoints.filter((v: unknown) => typeof v === 'string')
           : [],
       }));
+    return { models, accounts: await this.cachedAccounts() };
+  }
+  async cachedAccounts() {
     // kept=1 reads Magpie's cached report; opening this page must never probe
     // upstream accounts just to populate a selector.
     const accounts: Account[] = [];
@@ -95,13 +99,21 @@ export class Gateway {
             item.user &&
             (!item.kind || item.kind === 'subscription')
           ) {
-            if (!accounts.some((a) => a.provider === item.provider && a.id === item.user))
+            const existing = accounts.find(
+              (a) => a.provider === item.provider && a.id === item.user,
+            );
+            if (existing) {
+              delete existing.quota;
+            } else {
+              const quota = quotaSnapshot(item);
               // name is the provider's (WorkBuddy); alias is the account's own
               accounts.push({
                 id: item.user,
                 name: String(item.alias || item.user),
                 provider: item.provider,
+                ...(quota ? { quota } : {}),
               });
+            }
           }
       } else {
         await quotas.body?.cancel();
@@ -109,7 +121,7 @@ export class Gateway {
     } catch {
       /* Account enumeration is optional and may be denied by a scoped key. */
     }
-    return { models, accounts };
+    return accounts;
   }
   async route(provenance: Provenance) {
     try {

@@ -38,7 +38,8 @@ import type {
   TargetResult,
   Updates,
 } from '../src/types';
-import { MAX_TARGETS, type RunSettings } from '../src/types';
+import { MAX_TARGETS, failureKinds, type RunSettings } from '../src/types';
+import { failureLabels } from './monitor-evidence';
 import { defaultSettings, commonEfforts } from '../src/run-settings';
 import { EffortField, SamplingOptions, ConvertPlan } from './run-options';
 import { resolveAccount } from '../src/accounts';
@@ -46,6 +47,11 @@ import { parseRequestHeaders } from '../src/request-headers';
 import { headerPresets, presetHeaderText } from '../src/header-presets';
 import { embedded, subscribeTheme } from './magpie';
 import { AppMenu } from './AppMenu';
+import { MethodPicker, methodLabel, ProbeReply } from './method';
+import { Comparison, Evidence, UsageReport, skipText, sent } from './comparison';
+import { StrategyOptions, strategyError, selectMethod } from './strategy-options';
+import { requestsPerTarget, requestRange, type TestMethod } from '../src/types';
+import { signals } from './monitor-evidence';
 import { ProviderPicker, resolveProvider } from './provider-picker';
 import { ACCOUNT_MONITOR_ID } from '../src/types';
 import { MonitorSettings, type MonitorAction } from './monitor-settings';
@@ -54,6 +60,7 @@ import { localeFor, type Locale } from './locale';
 import './vendor/magpie-ui.css';
 import './style.css';
 import './lab.css';
+import './strategy.css';
 import { SamplePlot, AlertCenter } from './telemetry';
 
 declare global {
@@ -207,7 +214,7 @@ const stateLabel = (t: Text, state: string) =>
   })[state] || state;
 const localize = (t: Text, hans: string, hant: string, english: string) =>
   t.locale === 'en' ? english : t.locale === 'zh-Hant' ? hant : hans;
-const sections = ['accounts', 'detect', 'manual', 'history', 'about'] as const;
+const sections = ['accounts', 'manual', 'detect', 'history', 'about'] as const;
 
 function App() {
   const [lang, setLang] = useState<Locale>(() => {
@@ -232,6 +239,7 @@ function App() {
   });
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [error, setError] = useState('');
+  const [showComparison, setShowComparison] = useState(false);
   const [section, setSection] = useState<(typeof sections)[number]>('accounts');
   const stopQueue = useRef(false);
   const [batchProgress, setBatchProgress] = useState('');
@@ -260,7 +268,7 @@ function App() {
       return { headers: {}, error: error instanceof Error ? error.message : String(error) };
     }
   }, [headerText]);
-  const [config, setConfig] = useState<RunSettings>(defaultSettings);
+  const [config, setConfig] = useState<RunSettings>({ ...defaultSettings, method: 'smart' });
   const [expanded, setExpanded] = useState<string | null>(null);
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [monitorRunning, setMonitorRunning] = useState(false);
@@ -270,6 +278,7 @@ function App() {
   const bankCheckTimer = useRef<number>(undefined);
   const pageMounted = useRef(false);
   const configValid =
+    !strategyError(config) &&
     integerInRange(config.targetParallel, 1, 3) &&
     integerInRange(config.sampleParallel, 1, 3) &&
     integerInRange(config.deadlineSeconds, 10, 900);
@@ -348,6 +357,8 @@ function App() {
     if (data.historyRevision < historyRevision.current) return;
     setMonitor(data.presets.find((p) => p.id === ACCOUNT_MONITOR_ID));
     setMonitorRunning(data.monitorRunning);
+    if (data.requestsToday != null)
+      setBoot((b) => b && { ...b, requestsToday: data.requestsToday });
     const catalog = data.catalog;
     if (catalog)
       setBoot(
@@ -492,7 +503,7 @@ function App() {
   const effortChoices = commonEfforts(selectedModels);
   const effort = effortChoices.includes(config.effort) ? config.effort : '';
   const targetCount = allAccounts ? (chosenModel ? providerAccounts.length : 0) : selected.length;
-  const estimate = targetCount * 3;
+  const estimate = requestRange(config, targetCount);
   useEffect(() => {
     setConverting(false);
   }, [provider, chosenModel, allAccounts, monitor?.savedAt]);
@@ -512,25 +523,43 @@ function App() {
   const setField = (k: 'targetParallel' | 'sampleParallel' | 'deadlineSeconds', v: string) =>
     setConfig((c) => ({ ...c, [k]: v === '' ? NaN : Number(v) }));
   const settings: RunSettings = { ...config, effort };
-  const start = async () => {
-    if (!targetCount || quickBusy || !configValid || headerConfig.error) return;
+  const overviewSource = resolveProvider(boot?.accounts ?? [], statusProvider);
+  const overviewAccounts = boot?.accounts.filter((a) => a.provider === overviewSource) ?? [];
+  const overviewModels = models.filter(
+    (m) => m.provider === overviewSource && monitor?.monitorModels?.includes(m.id),
+  );
+  const planModel = overviewModels.length === 1 ? overviewModels[0] : undefined;
+  const readyPlan =
+    planModel &&
+    monitor &&
+    overviewAccounts.length &&
+    !overviewAccounts.some((a) =>
+      monitor.policy?.excluded?.includes(JSON.stringify([a.provider, a.id])),
+    ) &&
+    (!monitor.config.effort || planModel.efforts.includes(monitor.config.effort))
+      ? { model: planModel.id, settings: monitor.config, count: overviewAccounts.length }
+      : undefined;
+  const start = async (plan?: typeof readyPlan) => {
+    if (quickBusy || (!plan && (!targetCount || !configValid || headerConfig.error))) return;
     setStarting(true);
     setError('');
     updatesEpoch.current++;
-    const cfg = {
+    const cfg = plan ?? {
       ...(allAccounts
         ? { model: chosenModel, settings, count: targetCount }
         : { ...settings, targets: selected }),
       ...(Object.keys(headerConfig.headers).length ? { headers: headerConfig.headers } : {}),
     };
     try {
-      const j = await api<Job>(allAccounts ? 'api/jobs?scope=all' : 'api/jobs', {
+      const j = await api<Job>(plan || allAccounts ? 'api/jobs?scope=all' : 'api/jobs', {
         method: 'POST',
         body: JSON.stringify(cfg),
       });
-      setConverting(false);
-      setHeaderText('');
-      setHeaderPresetId('');
+      if (!plan) {
+        setConverting(false);
+        setHeaderText('');
+        setHeaderPresetId('');
+      }
       setJob(j);
       setHistory((h) => [j, ...h.filter((x) => x.id !== j.id)]);
       setExpanded(j.results[0]?.id || null);
@@ -544,7 +573,11 @@ function App() {
   const activeJob = history.find((j) => !terminal(j.state));
   const quickBusy =
     starting || !!activeJob || monitorRunning || clearingHistory || !boot?.gateway.reachable;
-  const quickTest = async (targets: Target[]) => {
+  const quickTest = async (
+    targets: Target[],
+    method: TestMethod = 'fingerprint',
+    original?: RunSettings,
+  ) => {
     if (quickBusy || !targets.length) return;
     setStarting(true);
     setError('');
@@ -565,10 +598,23 @@ function App() {
         if (count > 1)
           setBatchProgress(localize(t, '批次', '批次', 'Batch') + ' ' + (i + 1) + '/' + count);
         const config: RunConfig = {
-          targets: batch,
           ...defaultSettings,
-          deadlineSeconds: Math.min(900, Math.max(300, Math.ceil(batch.length / 2) * 75)),
+          ...(original ?? monitor?.config),
+          account: undefined,
+          accountName: undefined,
+          targets: batch,
+          method,
+          deadlineSeconds:
+            original?.deadlineSeconds ??
+            Math.min(900, Math.max(300, Math.ceil(batch.length / 2) * 75)),
         };
+        if (
+          !original &&
+          !commonEfforts(models.filter((m) => batch.some((t) => t.model === m.id))).includes(
+            config.effort,
+          )
+        )
+          config.effort = '';
         updatesEpoch.current++;
         let j = await api<Job>('api/jobs?targeted=1', {
           method: 'POST',
@@ -582,7 +628,7 @@ function App() {
             await new Promise((resolve) => setTimeout(resolve, 1000));
             j = await api<Job>('api/jobs/' + j.id);
           }
-          if (j.state !== 'completed') break;
+          if (j.state === 'cancelled' || j.state === 'interrupted') break;
         }
       }
     } catch (e) {
@@ -842,27 +888,65 @@ function App() {
           <header className="lab-flex lab-heading">
             <h1>{titles[section]}</h1>
             {section === 'accounts' ? (
-              <button className="plan-link" onClick={() => setSection('detect')}>
-                <i className={monitor?.nextRunAt != null ? 'active' : ''} />
-                {monitorRunning
-                  ? t.running
-                  : monitor?.nextRunAt != null
-                    ? localize(t, '自动监测中', '自動監測中', 'Monitoring') +
-                      ' · ' +
-                      localize(t, '下次 ', '下次 ', 'Next ') +
-                      new Date(
-                        Math.min(monitor.nextRunAt, monitor.recheck?.at ?? Infinity),
-                      ).toLocaleString(t.locale, {
-                        month: '2-digit',
-                        day: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
-                    : monitor
-                      ? localize(t, '自动检测已暂停', '自動檢測已暫停', 'Paused')
-                      : localize(t, '设置自动检测', '設定自動檢測', 'Set up monitoring')}{' '}
-                ›
-              </button>
+              <div className="overview-tools">
+                <button className="plan-link" onClick={() => setSection('detect')}>
+                  <i className={monitor?.nextRunAt != null ? 'active' : ''} />
+                  {monitorRunning
+                    ? t.running
+                    : monitor?.nextRunAt != null
+                      ? localize(t, '自动监测中', '自動監測中', 'Monitoring') +
+                        ' · ' +
+                        localize(t, '下次 ', '下次 ', 'Next ') +
+                        new Date(
+                          Math.min(monitor.nextRunAt, monitor.recheck?.at ?? Infinity),
+                        ).toLocaleString(t.locale, {
+                          month: '2-digit',
+                          day: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : monitor
+                        ? localize(t, '自动检测已暂停', '自動檢測已暫停', 'Paused')
+                        : localize(t, '设置自动检测', '設定自動檢測', 'Set up monitoring')}{' '}
+                  ›
+                </button>
+                <button
+                  className="secondary-button"
+                  disabled={!history.length}
+                  aria-expanded={showComparison}
+                  onClick={() => setShowComparison(!showComparison)}
+                >
+                  {localize(t, '对比结果', '比較結果', 'Compare')}
+                </button>
+                <button
+                  className="secondary-button"
+                  disabled={!!readyPlan && quickBusy}
+                  title={
+                    readyPlan
+                      ? planModel?.name +
+                        ' · ' +
+                        methodLabel(readyPlan.settings.method, t.locale) +
+                        ' · ' +
+                        requestRange(readyPlan.settings, readyPlan.count) +
+                        ' ' +
+                        localize(t, '次请求', '次請求', 'requests')
+                      : undefined
+                  }
+                  onClick={() => {
+                    if (readyPlan) return void start(readyPlan);
+                    setScope('all');
+                    setSection('manual');
+                    if (overviewSource) setProvider(overviewSource);
+                    setManualModel(planModel?.id ?? '');
+                    if (monitor && overviewModels.length)
+                      setConfig({ ...defaultSettings, ...monitor.config });
+                  }}
+                >
+                  {localize(t, '检测全部账号', '檢測全部帳號', 'Test all')}
+                  {readyPlan ? ' · ' + readyPlan.count : '…'}
+                </button>
+                <AlertCenter jobs={history} locale={t.locale} onRead={markRead} />
+              </div>
             ) : (
               <small>
                 {boot?.bank?.modelCount != null
@@ -890,6 +974,7 @@ function App() {
           <div hidden={section !== 'detect'}>
             <div className="monitor-workspace">
               <MonitorSettings
+                requestsToday={boot.requestsToday}
                 key={monitor?.savedAt ?? 0}
                 initialDraft={boot.monitorDraft}
                 onDraft={(draft) =>
@@ -928,6 +1013,8 @@ function App() {
         {section === 'history' ? (
           <History
             onRestore={load}
+            retentionDays={boot?.retentionDays ?? 0}
+            onRetry={(j, targets) => quickTest(targets, j.config.method ?? 'fingerprint', j.config)}
             history={history}
             t={t}
             onCancel={cancel}
@@ -1036,11 +1123,13 @@ function App() {
                   </button>
                 </div>
               )}
+              {showComparison && <Comparison jobs={history} locale={t.locale} open />}
               <AccountVerdicts
-                alerts={<AlertCenter jobs={history} locale={t.locale} onRead={markRead} />}
                 key={statusProvider}
                 busy={quickBusy}
                 onTest={quickTest}
+                initialMethod={monitor?.config.method ?? (monitor ? 'fingerprint' : 'smart')}
+                quickSettings={monitor?.config}
                 policy={monitor?.policy}
                 provider={statusProvider}
                 onProviderChange={setStatusProvider}
@@ -1119,6 +1208,7 @@ function App() {
                       <CaretDown size={14} aria-hidden="true" />
                     </button>
                   )}
+                  <StrategyOptions settings={config} change={setConfig} locale={t.locale} />
                   {!allAccounts && selected.length > 0 && (
                     <button
                       className="secondary-button"
@@ -1262,6 +1352,19 @@ function App() {
                     </>
                   )}
                 </div>
+                <MethodPicker
+                  locale={t.locale}
+                  method={config.method}
+                  onChange={(method) =>
+                    setConfig({
+                      ...selectMethod(config, method),
+                      sampleParallel: integerInRange(config.sampleParallel, 1, 3)
+                        ? config.sampleParallel
+                        : defaultSettings.sampleParallel,
+                    })
+                  }
+                />
+                <StrategyOptions settings={config} change={setConfig} locale={t.locale} />
                 {!allAccounts && selected.length > 0 && (
                   <div
                     className="monitor-selected"
@@ -1430,17 +1533,19 @@ function App() {
                           onChange={(e) => setField('targetParallel', e.target.value)}
                         />
                       </label>
-                      <label>
-                        {t.sampleParallel}
-                        <input
-                          type="number"
-                          min="1"
-                          max="3"
-                          aria-invalid={!integerInRange(config.sampleParallel, 1, 3)}
-                          value={Number.isNaN(config.sampleParallel) ? '' : config.sampleParallel}
-                          onChange={(e) => setField('sampleParallel', e.target.value)}
-                        />
-                      </label>
+                      {requestsPerTarget(config.method) > 1 && (
+                        <label>
+                          {t.sampleParallel}
+                          <input
+                            type="number"
+                            min="1"
+                            max="3"
+                            aria-invalid={!integerInRange(config.sampleParallel, 1, 3)}
+                            value={Number.isNaN(config.sampleParallel) ? '' : config.sampleParallel}
+                            onChange={(e) => setField('sampleParallel', e.target.value)}
+                          />
+                        </label>
+                      )}
                       <label>
                         {t.deadline}
                         <input
@@ -1501,7 +1606,7 @@ function App() {
                       className="primary-button"
                       type="button"
                       disabled={!targetCount || !configValid || !!headerConfig.error || quickBusy}
-                      onClick={start}
+                      onClick={() => void start()}
                     >
                       {allAccounts
                         ? tr('一键检测全部账号', '一鍵檢測全部帳號', 'Test all accounts')
@@ -1574,6 +1679,13 @@ function JobView({
   const [copied, setCopied] = useState(false);
   const exportArea = useRef<HTMLTextAreaElement>(null);
   const total = job.results.length || job.config.targets.length;
+  const probe = requestsPerTarget(job.config.method) === 1;
+  const sampleTotal = terminal(job.state)
+    ? job.results.reduce((n, r) => n + r.samples.length, 0)
+    : Math.max(
+        total * requestsPerTarget(job.config.method),
+        job.results.reduce((n, r) => n + r.samples.length, 0),
+      );
   const done = job.results.filter((r) => r.state === 'completed').length;
   const finishedSamples = job.results
     .flatMap((r) => r.samples)
@@ -1627,13 +1739,13 @@ function JobView({
       <div className="progress-track">
         <i
           style={{
-            width: `${total ? Math.round((finishedSamples / (total * 3)) * 100) : 0}%`,
+            width: `${sampleTotal ? Math.round((finishedSamples / sampleTotal) * 100) : 0}%`,
           }}
         />
       </div>
       <div className="result-meta">
         <span>
-          {finishedSamples}/{total * 3}{' '}
+          {finishedSamples}/{sampleTotal}{' '}
           {localize(t, '条采样已结束', '條取樣已結束', 'samples finished')} · {done}/{total}{' '}
           {localize(t, '个目标完成', '個目標完成', 'targets completed')}
         </span>
@@ -1650,24 +1762,38 @@ function JobView({
               <strong>
                 {r.target.accountName || r.target.account} · {r.target.model}
               </strong>
-              <div className="sample-grid">
-                {r.samples.map((sample, i) => (
-                  <div key={i} className="sample-tile">
-                    <header>
-                      <b>
-                        {localize(t, '采样', '取樣', 'Sample')} {i + 1}
-                      </b>
-                      <small>
-                        {sample.count}/{sample.expected_count} · {stateLabel(t, sample.state)}
-                      </small>
-                    </header>
-                    <SamplePlot sample={sample} locale={t.locale} />
-                  </div>
-                ))}
-              </div>
+              {probe ? (
+                <span>
+                  {methodLabel(job.config.method, t.locale)} · {stateLabel(t, r.state)}
+                </span>
+              ) : (
+                <div className="sample-grid">
+                  {r.samples.map((sample, i) => (
+                    <div key={i} className="sample-tile">
+                      <header>
+                        <b>
+                          {localize(t, '采样', '取樣', 'Sample')} {i + 1}
+                        </b>
+                        <small>
+                          {sample.count}/{sample.expected_count} · {stateLabel(t, sample.state)}
+                        </small>
+                      </header>
+                      <SamplePlot sample={sample} locale={t.locale} />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
       <div className="run-context">
+        <span>
+          {methodLabel(job.config.method, t.locale)}{' '}
+          {job.questionVersion && ' · v' + job.questionVersion}
+        </span>
+        <span>
+          {localize(t, '实际请求', '實際請求', 'Requests')} ·{' '}
+          {job.results.reduce((a, r) => a + sent(r), 0)}
+        </span>
         {job.preset && (
           <span>
             {job.preset.id === ACCOUNT_MONITOR_ID
@@ -1675,10 +1801,14 @@ function JobView({
               : job.preset.name}
           </span>
         )}
-        <span title={job.bank.builtAt}>
-          {localize(t, '参考库', '參考庫', 'Reference')}: {job.bank.builtAt.slice(0, 19)}
-        </span>
-        <span>SDK {job.bank.sdk}</span>
+        {!probe && (
+          <>
+            <span title={job.bank.builtAt}>
+              {localize(t, '参考库', '參考庫', 'Reference')}: {job.bank.builtAt.slice(0, 19)}
+            </span>
+            <span>SDK {job.bank.sdk}</span>
+          </>
+        )}
         <span>
           {job.config.effort || 'default'} · {job.config.serviceTier}
         </span>
@@ -1690,18 +1820,22 @@ function JobView({
       )}
       <details className="challenge-details">
         <summary>
-          {localize(
-            t,
-            '本批次共享的 3 个挑战',
-            '本批次共用的 3 個挑戰',
-            'Three challenges shared across this batch',
-          )}
+          {probe
+            ? localize(t, '本轮提示词', '本輪提示詞', 'Test prompt')
+            : localize(
+                t,
+                '本批次共享的 3 个挑战',
+                '本批次共用的 3 個挑戰',
+                'Three challenges shared across this batch',
+              )}
         </summary>
         {job.challenges.map((c, i) => (
           <div key={c.id}>
-            <b>
-              {i + 1} · {c.expected_count} {localize(t, '个数字', '個數字', 'numbers')}
-            </b>
+            {!probe && (
+              <b>
+                {i + 1} · {c.expected_count} {localize(t, '个数字', '個數字', 'numbers')}
+              </b>
+            )}
             <p>{c.prompt}</p>
           </div>
         ))}
@@ -1818,12 +1952,30 @@ function ResultRow({
           </small>
         </span>
         <span className="result-label">
-          {analysis?.prediction_name || (decision ? stateLabel(t, decision) : '—')}
-          <small>{demo ? t.demo : decision ? stateLabel(t, decision) : ''}</small>
+          {r.skip
+            ? skipText(r.skip, t.locale)
+            : r.steps
+              ? methodLabel(r.strategy, t.locale)
+              : r.probeMethod
+                ? methodLabel(r.probeMethod, t.locale)
+                : analysis?.prediction_name || (decision ? stateLabel(t, decision) : '—')}
+          <small>
+            {demo
+              ? t.demo
+              : r.grade
+                ? r.grade.score + '/100'
+                : r.steps
+                  ? sent(r) + ' ' + localize(t, '次请求', '次請求', 'requests')
+                  : decision
+                    ? stateLabel(t, decision)
+                    : ''}
+          </small>
         </span>
         <span className="evidence-caveat">
-          {r.verdict ? (
-            <VerdictBadge verdict={r.verdict} locale={t.locale} />
+          {r.skip && !r.verdict?.override ? (
+            localize(t, '已跳过', '已略過', 'Skipped')
+          ) : r.verdict ? (
+            <VerdictBadge verdict={r.verdict} locale={t.locale} method={r.probeMethod} />
           ) : (
             localize(t, '证据，不是证明', '證據，不是證明', 'Evidence, not proof')
           )}
@@ -1840,95 +1992,104 @@ function ResultRow({
               )}
             </div>
           )}
-          <div className="candidate-head">
-            <h3>{t.candidates}</h3>
-            <span>
-              {analysis?.probability_status === 'reference_calibrated'
-                ? localize(t, '参考库内概率', '參考庫內機率', 'Within-bank probability')
-                : localize(
-                    t,
-                    '排名分数（非概率）',
-                    '排名分數（非機率）',
-                    'Ranking score (not probability)',
-                  )}
-            </span>
-          </div>
-          {candidates.length ? (
-            candidates.slice(0, 5).map((c, i) => (
-              <div className="candidate" key={i}>
-                <span>{i + 1}</span>
-                <div>
-                  <div className="candidate-label">
-                    <strong>{c.display_name || c.model || 'Unknown'}</strong>
-                    <em>
-                      {c.probability == null
-                        ? c.score.toFixed(3)
-                        : `${(c.probability * 100).toFixed(1)}%`}
-                    </em>
-                  </div>
-                  <div className="bar">
-                    <i
-                      style={{
-                        width: `${c.probability == null ? Math.max(6, 100 - i * 18) : Math.max(1, Math.min(100, c.probability * 100))}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            ))
+          <Evidence r={r} locale={t.locale} />
+          {r.steps || r.skip ? null : r.probeMethod ? (
+            <ProbeReply result={r} locale={t.locale} />
           ) : (
-            <div className="muted-line">
-              {r.error ||
-                (decision === 'partial'
-                  ? 'Partial result'
-                  : decision === 'unscorable'
-                    ? 'Unscorable'
-                    : decision === 'not_model'
-                      ? 'Not a model reply'
-                      : localize(
-                          t,
-                          '暂未产生可评分候选。',
-                          '暫未產生可評分候選。',
-                          'No scored candidates yet.',
-                        ))}
-            </div>
-          )}
-          {analysis && (
-            <p className="evidence-note">
-              {localize(
-                t,
-                `有效样本 ${analysis.used_outputs}/3 · 家族 ${analysis.family_prediction_name || '—'}。概率仅在参考库候选之间分配，库外模型也可能得到相近候选。`,
-                `有效樣本 ${analysis.used_outputs}/3 · 家族 ${analysis.family_prediction_name || '—'}。機率僅在參考庫候選之間分配，庫外模型也可能得到相近候選。`,
-                `${analysis.used_outputs}/3 usable samples · Family ${analysis.family_prediction_name || '—'}. Probabilities cover reference-bank candidates only; an unseen model can still rank close.`,
+            <>
+              <div className="candidate-head">
+                <h3>{t.candidates}</h3>
+                <span>
+                  {analysis?.probability_status === 'reference_calibrated'
+                    ? localize(t, '参考库内概率', '參考庫內機率', 'Within-bank probability')
+                    : localize(
+                        t,
+                        '排名分数（非概率）',
+                        '排名分數（非機率）',
+                        'Ranking score (not probability)',
+                      )}
+                </span>
+              </div>
+              {candidates.length ? (
+                candidates.slice(0, 5).map((c, i) => (
+                  <div className="candidate" key={i}>
+                    <span>{i + 1}</span>
+                    <div>
+                      <div className="candidate-label">
+                        <strong>{c.display_name || c.model || 'Unknown'}</strong>
+                        <em>
+                          {c.probability == null
+                            ? c.score.toFixed(3)
+                            : `${(c.probability * 100).toFixed(1)}%`}
+                        </em>
+                      </div>
+                      <div className="bar">
+                        <i
+                          style={{
+                            width: `${c.probability == null ? Math.max(6, 100 - i * 18) : Math.max(1, Math.min(100, c.probability * 100))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="muted-line">
+                  {r.error ||
+                    (decision === 'partial'
+                      ? 'Partial result'
+                      : decision === 'unscorable'
+                        ? 'Unscorable'
+                        : decision === 'not_model'
+                          ? 'Not a model reply'
+                          : localize(
+                              t,
+                              '暂未产生可评分候选。',
+                              '暫未產生可評分候選。',
+                              'No scored candidates yet.',
+                            ))}
+                </div>
               )}
-            </p>
+              {analysis && (
+                <p className="evidence-note">
+                  {localize(
+                    t,
+                    `有效样本 ${analysis.used_outputs}/3 · 家族 ${analysis.family_prediction_name || '—'}。概率仅在参考库候选之间分配，库外模型也可能得到相近候选。`,
+                    `有效樣本 ${analysis.used_outputs}/3 · 家族 ${analysis.family_prediction_name || '—'}。機率僅在參考庫候選之間分配，庫外模型也可能得到相近候選。`,
+                    `${analysis.used_outputs}/3 usable samples · Family ${analysis.family_prediction_name || '—'}. Probabilities cover reference-bank candidates only; an unseen model can still rank close.`,
+                  )}
+                </p>
+              )}
+            </>
           )}
           {r.error && <p className="notice error">{r.error}</p>}
-          <div className="sample-grid">
-            {r.samples.map((sample, i) => (
-              <div className="sample-tile" key={i}>
-                <header>
-                  <b>
-                    {localize(t, '采样', '取樣', 'Sample')} {i + 1}
-                  </b>
-                  <span className={`status ${sample.state}`}>{stateLabel(t, sample.state)}</span>
-                </header>
-                <strong>
-                  {sample.count}
-                  <small> / {sample.expected_count}</small>
-                </strong>
-                <SamplePlot sample={sample} locale={t.locale} />
-                <code>
-                  {r.provenance[i]?.model ||
-                    localize(t, '路由待确认', '路由待確認', 'Route unverified')}
-                </code>
-                {r.provenance[i]?.mismatch && (
-                  <em>{localize(t, '实际路由已变化', '實際路由已變更', 'Route changed')}</em>
-                )}
-                {sample.error && <small>{sample.error}</small>}
-              </div>
-            ))}
-          </div>
+          {!r.probeMethod && !r.steps && !r.skip && (
+            <div className="sample-grid">
+              {r.samples.map((sample, i) => (
+                <div className="sample-tile" key={i}>
+                  <header>
+                    <b>
+                      {localize(t, '采样', '取樣', 'Sample')} {i + 1}
+                    </b>
+                    <span className={`status ${sample.state}`}>{stateLabel(t, sample.state)}</span>
+                  </header>
+                  <strong>
+                    {sample.count}
+                    <small> / {sample.expected_count}</small>
+                  </strong>
+                  <SamplePlot sample={sample} locale={t.locale} />
+                  <code>
+                    {r.provenance[i]?.model ||
+                      localize(t, '路由待确认', '路由待確認', 'Route unverified')}
+                  </code>
+                  {r.provenance[i]?.mismatch && (
+                    <em>{localize(t, '实际路由已变化', '實際路由已變更', 'Route changed')}</em>
+                  )}
+                  {sample.error && <small>{sample.error}</small>}
+                </div>
+              ))}
+            </div>
+          )}
           <details>
             <summary>{t.details}</summary>
             <pre>{JSON.stringify({ samples: r.samples, provenance: r.provenance }, null, 2)}</pre>
@@ -1940,6 +2101,8 @@ function ResultRow({
 }
 function History({
   onRestore,
+  retentionDays,
+  onRetry,
   history,
   t,
   onCancel,
@@ -1956,14 +2119,18 @@ function History({
   onDelete: (id: string) => void;
   onClear: () => void;
   onRestore: () => Promise<void>;
+  retentionDays: number;
+  onRetry: (j: Job, t: Target[]) => void;
   clearingHistory: boolean;
   onVerdict: (jobId: string, resultId: string, status: ManualVerdict | null) => Promise<void>;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [pending, setPending] = useState<'backup' | 'restore'>();
   const [more, setMore] = useState(false);
+  const [days, setDays] = useState(retentionDays);
   const [date, setDate] = useState(''),
     [source, setSource] = useState(''),
+    [testMethod, setTestMethod] = useState(''),
     [query, setQuery] = useState(''),
     [outcome, setOutcome] = useState('');
   const tr = (a: string, b: string, c: string) => localize(t, a, b, c);
@@ -1972,12 +2139,15 @@ function History({
   ].sort();
   const matchesTarget = ({ target: t, verdict: v, state }: TargetResult) =>
     (!source || t.model.split('/')[0] === source) &&
-    (!outcome || (v?.override?.status ?? v?.automatic ?? state) === outcome) &&
+    (!outcome ||
+      (v?.override?.status ?? v?.probe ?? v?.automatic ?? state) === outcome ||
+      (!v?.override && v?.failure === outcome)) &&
     [t.model, t.account, t.accountName]
       .join(' ')
       .toLowerCase()
       .includes(query.trim().toLowerCase());
   const filtered = history.filter((j) => {
+    if (testMethod && (j.config.method ?? 'fingerprint') !== testMethod) return false;
     const d = new Date(j.createdAt);
     if (date && new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10) !== date)
       return false;
@@ -2041,6 +2211,58 @@ function History({
       </div>
       {more && (
         <div className="local-backup list">
+          <div className="retention-actions lab-flex">
+            <label>
+              {tr(
+                '历史保留天数（0 不清理）',
+                '歷史保留天數（0 不清理）',
+                'Keep days (0 disables cleanup)',
+              )}
+              <input
+                type="number"
+                min="0"
+                max="3650"
+                value={days}
+                onChange={(e) => setDays(Number(e.target.value))}
+              />
+            </label>
+            <button
+              className="secondary-button"
+              disabled={
+                days === retentionDays ||
+                saving ||
+                clearingHistory ||
+                !Number.isInteger(days) ||
+                days < 0 ||
+                days > 3650
+              }
+              onClick={async () => {
+                if (
+                  days &&
+                  !window.confirm(
+                    tr(
+                      '保存后会清理超过保留天数的历史记录，建议先备份。确认启用？',
+                      '儲存後會清理超期歷史，建議先備份。確認啟用？',
+                      'Remove expired history on save and future runs? Back up first.',
+                    ),
+                  )
+                )
+                  return;
+                setSaving(true);
+                try {
+                  await api('api/retention', { method: 'POST', body: JSON.stringify({ days }) });
+                  await onRestore();
+                  setMessage(tr('已保存', '已儲存', 'Saved'));
+                } catch (e) {
+                  setMessage(String(e));
+                } finally {
+                  setSaving(false);
+                }
+              }}
+            >
+              {tr('保存保留策略', '保存保留策略', 'Save retention')}
+            </button>
+          </div>
           <strong>{tr('本地备份与恢复', '本機備份與還原', 'Backup & restore')}</strong>{' '}
           <p className="muted-line">
             {localize(
@@ -2089,6 +2311,7 @@ function History({
                   !!query ||
                   !!source ||
                   !!outcome ||
+                  !!testMethod ||
                   !history.length ||
                   history.some((job) => !terminal(job.state))
                 }
@@ -2099,7 +2322,7 @@ function History({
                 }}
               >
                 <Trash size={15} />
-                {date || query || source || outcome
+                {date || query || source || outcome || testMethod
                   ? tr('重置筛选后可清空', '重設篩選後可清空', 'Reset filters to clear')
                   : localize(t, '清空记录', '清空紀錄', 'Clear history')}
               </button>
@@ -2126,6 +2349,18 @@ function History({
             ...sources.map((value) => ({ value, label: value })),
           ]}
         />
+        <AppMenu
+          label={tr('检测方式', '檢測方式', 'Test method')}
+          value={testMethod}
+          onChange={setTestMethod}
+          options={[
+            { value: '', label: tr('全部方式', '全部方式', 'All methods') },
+            ...[...new Set(history.map((j) => j.config.method ?? 'fingerprint'))].map((value) => ({
+              value,
+              label: methodLabel(value, t.locale),
+            })),
+          ]}
+        />
         <input
           type="search"
           placeholder={tr('搜索账号或模型', '搜尋帳號或模型', 'Account or model')}
@@ -2141,10 +2376,22 @@ function History({
             { value: 'normal', label: tr('正常', '正常', 'Normal') },
             { value: 'degraded', label: tr('疑似降智', '疑似降智', 'Suspected') },
             { value: 'failed', label: tr('检测失败', '檢測失敗', 'Failed') },
+            ...(['passed', 'missed', 'visual'] as const)
+              .filter((kind) =>
+                history.some((j) => j.results.some((r) => r.verdict?.probe === kind)),
+              )
+              .map((value) => ({ value, label: signals(t.locale)[value] })),
+            ...failureKinds
+              .filter((kind) =>
+                history.some((job) =>
+                  job.results.some((r) => r.verdict?.failure === kind && !r.verdict.override),
+                ),
+              )
+              .map((value) => ({ value, label: failureLabels(t.locale)[value] })),
             { value: 'pending', label: tr('待确认', '待確認', 'Inconclusive') },
           ]}
         />
-        {(date || source || query || outcome) && (
+        {(date || source || query || outcome || testMethod) && (
           <button
             className="text"
             onClick={() => {
@@ -2152,12 +2399,19 @@ function History({
               setSource('');
               setQuery('');
               setOutcome('');
+              setTestMethod('');
             }}
           >
             {tr('重置', '重設', 'Reset')}
           </button>
         )}
       </div>
+      {!!filtered.length && (
+        <>
+          <Comparison jobs={filtered} locale={t.locale} />
+          <UsageReport jobs={filtered} locale={t.locale} />
+        </>
+      )}
       <div className="list history-list">
         {filtered.length ? (
           filtered.map((j) => (
@@ -2182,7 +2436,8 @@ function History({
                           : j.preset
                             ? tr('自动检测', '自動檢測', 'Automatic')
                             : tr('手动检测', '手動檢測', 'Manual')}{' '}
-                      · {new Date(j.createdAt).toLocaleString(t.locale)}
+                      · {methodLabel(j.config.method, t.locale)} ·{' '}
+                      {new Date(j.createdAt).toLocaleString(t.locale)}
                     </strong>
                     <small>{[...new Set(j.results.map((r) => r.target.model))].join(' / ')}</small>
                     <small>
@@ -2195,13 +2450,16 @@ function History({
                             ),
                         ).size
                       }{' '}
-                      {tr('个账号', '個帳號', 'accounts')} · {tr('预计', '預計', 'Est.')}{' '}
-                      {j.results.length * 3} {tr('次请求', '次請求', 'requests')} ·{' '}
-                      {tr('异常', '異常', 'Issues')}{' '}
+                      {tr('个账号', '個帳號', 'accounts')} · {tr('实际', '實際', 'Actual')}{' '}
+                      {j.results.reduce((sum, r) => sum + sent(r), 0)}{' '}
+                      {tr('次请求', '次請求', 'requests')} · {tr('异常', '異常', 'Issues')}{' '}
                       {
                         j.results.filter((r) =>
-                          ['failed', 'degraded'].includes(
-                            r.verdict?.override?.status ?? r.verdict?.automatic ?? r.state,
+                          ['failed', 'degraded', 'missed'].includes(
+                            r.verdict?.override?.status ??
+                              r.verdict?.probe ??
+                              r.verdict?.automatic ??
+                              r.state,
                           ),
                         ).length
                       }{' '}
@@ -2230,6 +2488,32 @@ function History({
               </div>
               {open === j.id && (
                 <div className="history-detail" id={`history-${j.id}`}>
+                  {j.results.some((r) => r.state === 'failed') && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={
+                        clearingHistory ||
+                        !!j.config.headerNames?.length ||
+                        history.some((h) => !terminal(h.state))
+                      }
+                      onClick={() =>
+                        onRetry(
+                          j,
+                          j.results.filter((r) => r.state === 'failed').map((r) => r.target),
+                        )
+                      }
+                    >
+                      {j.config.headerNames?.length
+                        ? tr(
+                            '需重新填写临时请求头',
+                            '需重新填寫臨時請求標頭',
+                            'Re-enter temporary headers',
+                          )
+                        : tr('仅重试失败账号', '僅重試失敗帳號', 'Retry failed only')}{' '}
+                      · {j.results.filter((r) => r.state === 'failed').length}
+                    </button>
+                  )}
                   <JobView
                     job={j}
                     t={t}
@@ -2277,15 +2561,6 @@ function About({ t, version }: { t: Text; version: string }) {
     {
       label: localize(t, '指纹检测引擎', '指紋檢測引擎', 'Fingerprint engine'),
       url: 'https://github.com/Ikaleio/lm-detector',
-    },
-    {
-      label: localize(
-        t,
-        '界面参考 · Fingerprint Lab',
-        '介面參考 · Fingerprint Lab',
-        'UI reference · Fingerprint Lab',
-      ),
-      url: 'https://github.com/2010384626/Magpie-Fingerprint-Lab',
     },
   ];
   useEffect(() => {

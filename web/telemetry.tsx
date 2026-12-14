@@ -1,14 +1,16 @@
-import { useMemo, useState } from 'react';
-import { Bell, WarningCircle } from '@phosphor-icons/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, CheckCircle, WarningCircle, X } from '@phosphor-icons/react';
 import type { Job, Sample } from '../src/types';
 import { comparisons, type Point } from '../src/evidence';
 import { ComparisonNote, signals, pct } from './monitor-evidence';
 import type { Locale } from './locale';
+import { methodLabel } from './method';
 
 export { seriesByAccount, type Point } from '../src/evidence';
 const lang = (l: Locale) => (cn: string, tw: string, en: string) =>
   l === 'en' ? en : l === 'zh-Hant' ? tw : cn;
-export const statusOf = (p: Point) => p.verdict.override?.status ?? p.verdict.automatic;
+export const statusOf = (p: Point) =>
+  p.verdict.override?.status ?? p.verdict.failure ?? p.verdict.probe ?? p.verdict.automatic;
 export const score = (p: Point) => (p.verdict.expected ? pct(p.verdict.expected.probability) : '—');
 
 export function Timeline({
@@ -24,6 +26,7 @@ export function Timeline({
 }) {
   const tr = lang(locale);
   const labels = {
+    ...signals(locale),
     normal: tr('正常', '正常', 'Normal'),
     degraded: tr('疑似降智', '疑似降智', 'Suspected'),
     failed: tr('失败', '失敗', 'Failed'),
@@ -36,7 +39,9 @@ export function Timeline({
         const title = [
           new Date(p.job.createdAt).toLocaleString(locale),
           labels[status],
-          score(p),
+          (p.result.strategy ?? p.result.probeMethod)
+            ? methodLabel(p.result.strategy ?? p.result.probeMethod!, locale)
+            : score(p),
         ].join(' · ');
         const bar = (
           <i
@@ -92,7 +97,7 @@ export function Trend({
     <section className="lab-trend">
       <div className="lab-flex">
         <strong>
-          {tr('指纹趋势', '指紋趨勢', 'Fingerprint trend')} · {data.length}{' '}
+          {tr('检测趋势', '檢測趨勢', 'Test history')} · {data.length}{' '}
           {tr('次检测', '次檢測', 'checks')} · {anomalies.length}{' '}
           {tr('次疑似降智', '次疑似降智', 'suspected')}
         </strong>
@@ -110,9 +115,9 @@ export function Trend({
             <div>
               <small>
                 {tr(
-                  '目标型号库内概率 · 点选柱条查看当次样本',
-                  '目標型號庫內機率 · 點選柱條查看當次樣本',
-                  'Target probability · select a bar to inspect that run',
+                  '点选查看回答 · 仅指纹检测显示目标概率',
+                  '點選查看回覆 · 僅指紋檢測顯示目標機率',
+                  'Select a reply · only fingerprints show target probabilities',
                 )}
               </small>
               <div className="plot-scroll">
@@ -156,7 +161,10 @@ export function Trend({
               {selected.job.preset
                 ? tr('定时检测', '定時檢測', 'Scheduled')
                 : tr('手动检测', '手動檢測', 'Manual')}{' '}
-              · {tr('目标概率', '目標機率', 'Target')} {score(selected)}
+              ·{' '}
+              {(selected.result.strategy ?? selected.result.probeMethod)
+                ? methodLabel(selected.result.strategy ?? selected.result.probeMethod!, locale)
+                : tr('目标概率', '目標機率', 'Target') + ' ' + score(selected)}
             </small>
           </div>
           {render(selected)}
@@ -233,8 +241,40 @@ export function AlertCenter({
     rounds.set(id, batches);
   }
   const alerts = [...rounds.values()];
-  const peers = useMemo(() => comparisons(jobs), [jobs]);
+  const hasUnread = alerts.length > 0;
+  const peers = useMemo(() => comparisons(hasUnread ? jobs : []), [jobs, hasUnread]);
+  const root = useRef<HTMLDetailsElement>(null);
+  const trigger = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(false);
+  const [reading, setReading] = useState(false);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const dismiss = () => {
+    if (root.current) root.current.open = false;
+    trigger.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: Event) => {
+      const element = root.current;
+      if (element && !event.composedPath().includes(element)) element.open = false;
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && root.current?.open) {
+        event.preventDefault();
+        dismiss();
+      }
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
   const label = tr('状态变化', '狀態變化', 'Status changes');
+  const unread = tr('未读', '未讀', 'Unread') + ' ' + alerts.length;
   const names = {
     ...signals(locale),
     normal: tr('正常', '正常', 'Normal'),
@@ -242,35 +282,80 @@ export function AlertCenter({
     degraded: tr('疑似降智', '疑似降智', 'Suspected degradation'),
     failed: tr('检测失败', '檢測失敗', 'Failed'),
   };
-  if (!alerts.length) return null;
   return (
-    <details className="lab-alerts">
-      <summary>
-        <span role="status">
-          <Bell size={15} /> {label} · {alerts.length}
-        </span>
+    <details
+      ref={root}
+      className="lab-alerts"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary ref={trigger} title={label} aria-label={label + ' · ' + unread}>
+        <Bell size={18} aria-hidden="true" />
+        {hasUnread && (
+          <span className="unread-count" aria-hidden="true">
+            {alerts.length > 99 ? '99+' : alerts.length}
+          </span>
+        )}
       </summary>
-      <div>
-        {alerts.map((batches) => {
-          const [first] = batches;
-          const groups = new Set(
-            batches.flatMap((j) =>
-              j.results.flatMap((r) => {
-                const group = peers.get(r);
-                return group?.broad &&
-                  r.verdict?.automatic === 'degraded' &&
-                  (!j.changes || j.changes.some((c) => c.resultId === r.id))
-                  ? [group]
-                  : [];
-              }),
-            ),
-          );
-          return (
-            <div className="alert-row" key={first.roundId ?? first.id}>
-              <div>
-                <strong>
-                  {new Date(first.finishedAt || first.createdAt).toLocaleString(locale)}
-                </strong>
+      <section className="alert-panel" aria-label={label}>
+        <header>
+          <strong>{label}</strong>
+          {hasUnread && <span>{unread}</span>}
+          <button
+            ref={closeButton}
+            type="button"
+            aria-label={tr('关闭通知', '關閉通知', 'Close notifications')}
+            onClick={dismiss}
+          >
+            <X size={15} />
+          </button>
+        </header>
+        <div className="alert-list">
+          {!hasUnread && (
+            <p className="alert-empty" role="status">
+              {tr('暂无未读通知', '暫無未讀通知', 'No unread notifications')}
+            </p>
+          )}
+          {alerts.map((batches) => {
+            const [first] = batches;
+            const groups = new Set(
+              batches.flatMap((j) =>
+                j.results.flatMap((r) => {
+                  const group = peers.get(r);
+                  return group?.broad &&
+                    r.verdict?.automatic === 'degraded' &&
+                    (!j.changes || j.changes.some((c) => c.resultId === r.id))
+                    ? [group]
+                    : [];
+                }),
+              ),
+            );
+            return (
+              <div className="alert-row" key={first.roundId ?? first.id}>
+                <header>
+                  <time dateTime={first.finishedAt || first.createdAt}>
+                    {new Date(first.finishedAt || first.createdAt).toLocaleString(locale, {
+                      month: '2-digit',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </time>
+                  <button
+                    type="button"
+                    disabled={reading}
+                    onClick={async () => {
+                      closeButton.current?.focus({ preventScroll: true });
+                      setReading(true);
+                      try {
+                        for (const job of batches) await onRead(job.id);
+                      } finally {
+                        setReading(false);
+                      }
+                    }}
+                  >
+                    {tr('标为已读', '標為已讀', 'Mark read')}
+                  </button>
+                </header>
                 {[...groups].map((g, i) => (
                   <p key={i}>
                     {g.model} · <ComparisonNote group={g} locale={locale} />
@@ -287,37 +372,41 @@ export function AlertCenter({
                       )
                       .map((r) => {
                         const change = j.changes?.find((c) => c.resultId === r.id);
-                        const recovered = change?.to === 'normal';
+                        const recovered = change?.to === 'normal' || change?.to === 'passed';
+                        const to = change?.to ?? r.verdict!.automatic;
                         return (
-                          <p key={r.id} className={recovered ? 'recovered' : ''}>
-                            {!recovered && <WarningCircle size={14} />}{' '}
-                            {r.target.accountName || r.target.account} · {r.target.model} ·{' '}
-                            {change?.from && names[change.from] + ' → '}
-                            {recovered
-                              ? tr('已恢复正常', '已恢復正常', 'Recovered')
-                              : names[change?.to ?? r.verdict!.automatic]}
-                            {r.verdict?.override &&
-                              tr('（已人工改判）', '（已人工改判）', ' (overridden)')}
-                          </p>
+                          <div key={r.id} className="alert-event">
+                            {recovered ? (
+                              <CheckCircle size={16} className="recovered" />
+                            ) : (
+                              <WarningCircle size={16} />
+                            )}
+                            <div>
+                              <strong>{r.target.accountName || r.target.account}</strong>
+                              <span>
+                                {r.target.model} ·{' '}
+                                {methodLabel(r.strategy ?? r.probeMethod, locale)}
+                              </span>
+                              <span className={recovered ? 'recovered' : 'alert-outcome'}>
+                                {change?.from && names[change.from] + ' → '}
+                                {change?.to === 'normal'
+                                  ? tr('已恢复正常', '已恢復正常', 'Recovered')
+                                  : names[to === 'failed' ? (r.verdict?.failure ?? to) : to]}
+                                {r.verdict?.override &&
+                                  tr('（已人工改判）', '（已人工改判）', ' (overridden)')}
+                              </span>
+                            </div>
+                          </div>
                         );
                       })}
                     {j.error && <p>{j.error}</p>}
                   </div>
                 ))}
               </div>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={async () => {
-                  for (const job of batches) await onRead(job.id);
-                }}
-              >
-                {tr('标为已读', '標為已讀', 'Mark read')}
-              </button>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      </section>
     </details>
   );
 }

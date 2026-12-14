@@ -47,6 +47,7 @@ const oldJob = {
 test('single and multi-account batches send each target’s own pin and retain it in history', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'fingerprint-account-test-'));
   const requests: { model: string; pin: string; prompt: string }[] = [];
+  let simulateLimits = false;
   const gateway = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -84,6 +85,20 @@ test('single and multi-account batches send each target’s own pin and retain i
         const prompt = body.messages.at(-1)!.content;
         requests.push({ model: body.model, pin, prompt });
         const chunk = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`;
+        if (simulateLimits) {
+          if (decodeURIComponent(pin) === SECOND_ACCOUNT)
+            return new Response(
+              chunk({
+                type: 'error',
+                error: { status: 429, code: 'rate_limit_exceeded', message: 'Retry later' },
+              }) + 'data: [DONE]\n\n',
+              { headers: { 'content-type': 'text/event-stream' } },
+            );
+          return Response.json(
+            { error: { code: 'insufficient_quota', message: 'private-gateway-detail' } },
+            { status: 429 },
+          );
+        }
         return new Response(
           chunk({ choices: [{ delta: { content: '1, 2, 3' } }] }) +
             chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] }) +
@@ -139,8 +154,10 @@ test('single and multi-account batches send each target’s own pin and retain i
       }
       // The fixture replies are deliberately too short to score with the empty bank.
       expect(job.state).toBe('failed');
-      for (const result of job.results)
-        for (const sample of result.samples) expect(sample.error).toMatch(/Too few valid numbers/);
+      if (!simulateLimits)
+        for (const result of job.results)
+          for (const sample of result.samples)
+            expect(sample.error).toMatch(/Too few valid numbers/);
       return job;
     };
     const job = await run(config('北冥'));
@@ -174,6 +191,15 @@ test('single and multi-account batches send each target’s own pin and retain i
     const exported = (await (await api(`jobs/${multi.id}/export`)).json()) as Job;
     expect(exported.config.account).toBeUndefined();
     expect(exported.results.map((result) => result.target)).toEqual(expectedTargets);
+    simulateLimits = true;
+    const failures = await run({ ...config(''), targets: expectedTargets.slice(0, 2) });
+    expect(failures.results.map((r) => r.verdict?.failure)).toEqual(['quota', 'rate']);
+    for (const r of failures.results)
+      expect(r.provenance.map((p) => p.httpStatus)).toEqual([429, 429, 429]);
+    expect(JSON.stringify(failures)).not.toContain('private-gateway-detail');
+    expect(await readFile(join(dir, 'jobs', failures.id + '.json'), 'utf8')).not.toContain(
+      'private-gateway-detail',
+    );
     await service.close();
     service = undefined;
     const saved = JSON.parse(await readFile(join(dir, 'jobs', `${job.id}.json`), 'utf8'));

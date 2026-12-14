@@ -1,0 +1,234 @@
+.strategy-settings {
+  display: grid;
+  gap: 10px;
+  margin: 6px 0 12px;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.strategy-settings [role='alert'],
+.graded .miss {
+  color: var(--red);
+}
+.graded .ok {
+  color: var(--green);
+}
+.strategy-limits summary,
+.run-evidence summary,
+.compare-panel summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--fg-2);
+}
+.strategy-limits summary {
+  color: var(--muted);
+  padding: 4px 0;
+}
+.strategy-limits[open],
+.custom-question,
+.test-groups {
+  background: var(--lab-surface);
+  padding: 12px;
+  border-radius: 9px;
+}
+.strategy-limits .lab-flex,
+.retention-actions {
+  margin: 10px 0;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.strategy-limits label,
+.retention-actions label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.strategy-limits input[type='number'],
+.retention-actions input[type='number'] {
+  width: 88px;
+}
+.test-groups {
+  display: grid;
+  gap: 12px;
+}
+.test-groups > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px 16px;
+}
+.test-groups strong {
+  min-width: 56px;
+  color: var(--muted);
+}
+.test-groups label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.test-groups input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+.custom-question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.custom-question .app-menu {
+  max-width: 220px;
+  min-width: 160px;
+}
+.custom-question input {
+  max-width: 200px;
+}
+.custom-question textarea,
+.compare-panel select,
+.retention-actions input,
+.strategy-limits input,
+.custom-question input {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  border-radius: 7px;
+  padding: 8px;
+}
+.custom-question textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 66px;
+  line-height: 1.55;
+  box-sizing: border-box;
+}
+.cost-line {
+  display: flex;
+  gap: 5px 14px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.run-skip {
+  color: var(--amber);
+}
+.service-state {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 3px;
+}
+.run-evidence {
+  margin: 10px 0;
+}
+.run-evidence details {
+  margin: 8px 0;
+  padding: 9px 10px;
+  background: var(--lab-surface);
+  border-radius: 7px;
+}
+.compare-panel {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 12px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  padding: 12px;
+  font-size: 12px;
+}
+.compare-panel select {
+  max-width: 100%;
+  margin-top: 12px;
+}
+.comparison-scroll {
+  overflow: auto;
+  max-height: 65vh;
+  margin-top: 10px;
+}
+.compare-panel table,
+.graded table {
+  font-size: 12px;
+  border-spacing: 0;
+  text-align: left;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.compare-panel th,
+.compare-panel td,
+.graded td,
+.graded th {
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.comparison-scroll > table > thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--lab-surface);
+}
+.comparison-scroll > table > thead th:first-child {
+  z-index: 2;
+}
+.comparison-scroll > table > thead th small {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+}
+.comparison-scroll > table > tbody > tr > td {
+  min-width: 205px;
+  max-width: 350px;
+}
+.comparison-scroll > table > * > tr > th:first-child {
+  position: sticky;
+  left: 0;
+  min-width: 86px;
+  background: var(--card);
+  box-shadow: 1px 0 var(--line);
+}
+.comparison-scroll pre,
+.run-evidence pre {
+  max-height: 190px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.graded table {
+  table-layout: fixed;
+  margin-top: 8px;
+}
+.graded th,
+.graded td {
+  padding: 6px;
+}
+.graded .miss,
+.graded .ok {
+  width: 27%;
+}
+.graded summary {
+  color: var(--accent);
+}
+@media (max-width: 700px) {
+  .overview-tools {
+    flex-wrap: wrap;
+  }
+  .compare-panel {
+    padding: 9px;
+  }
+  .comparison-scroll > table > * > tr > th:first-child {
+    min-width: 60px;
+    max-width: 74px;
+  }
+  .custom-question .app-menu {
+    max-width: 100%;
+  }
+}

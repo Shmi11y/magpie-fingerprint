@@ -2,6 +2,9 @@ import { defaults, usedToday, permittedTime, type MonitorPolicy } from '../src/m
 import { useState } from 'react';
 import { commonEfforts, defaultSettings, readSettings } from '../src/run-settings';
 import { EffortField, SamplingOptions, intervalText } from './run-options';
+import { MethodPicker, methodLabel } from './method';
+import { StrategyOptions, selectMethod, strategyError } from './strategy-options';
+import { requestsPerTarget, requestRange } from '../src/types';
 import {
   DEFAULT_INTERVAL_MINUTES,
   type RunSettings,
@@ -42,6 +45,7 @@ export function MonitorSettings({
   ready,
   locale,
   onAction,
+  requestsToday,
 }: {
   accounts: Account[];
   models: Model[];
@@ -50,6 +54,7 @@ export function MonitorSettings({
   ready: boolean;
   locale: Locale;
   onAction: (action: MonitorAction) => Promise<boolean>;
+  requestsToday?: number;
   initialDraft?: MonitorDraft;
   onDraft?: (draft: MonitorDraft) => Promise<void>;
 }) {
@@ -76,9 +81,10 @@ export function MonitorSettings({
   const providerModels = models.filter((m) => m.provider === provider);
   const minutes = draft?.minutes ?? String(monitor?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES);
   const choices = commonEfforts(selected);
-  const currentSettings = draft?.settings ?? monitor?.config ?? defaultSettings;
+  const currentSettings = draft?.settings ??
+    monitor?.config ?? { ...defaultSettings, method: 'smart' as const };
   const settings: RunSettings = {
-    ...readSettings(currentSettings),
+    ...(draft?.settings ?? readSettings(currentSettings)),
     effort: choices.includes(currentSettings.effort) ? currentSettings.effort : '',
   };
   const targets = monitorTargets(selectedIds, models, accounts, policy.excluded);
@@ -94,6 +100,7 @@ export function MonitorSettings({
   const setDraft = (d: { ids: string[]; minutes: string }, limits = policy, options = settings) => {
     const next = { ...d, base, policy: limits, settings: options };
     updateDraft(next);
+    if (strategyError(options)) return;
     void onDraft?.(next).then(
       () => setDraftError(false),
       () => setDraftError(true),
@@ -149,11 +156,18 @@ export function MonitorSettings({
                   {monitor.config.effort || tr('默认', '預設', 'Default')} · {monitor.config.api} ·{' '}
                   {monitor.config.serviceTier} · {savedAccounts}{' '}
                   {tr('个账号', '個帳號', 'accounts')} · {tr('每轮约', '每輪約', 'About')}{' '}
-                  {savedTargets.length * 3} {tr('次请求', '次請求', 'requests per round')}
+                  {requestRange(monitor.config, savedTargets.length)}{' '}
+                  {tr('次请求', '次請求', 'requests per round')} ·{' '}
+                  {methodLabel(monitor.config.method, locale)}
                 </span>
               </div>
             )}
             <p role="status">
+              {requestsToday != null && (
+                <>
+                  {tr('今日请求', '今日請求', 'Requests today')} · {requestsToday}　
+                </>
+              )}
               {monitor?.lastAttemptAt ? (
                 <>
                   {tr('上次检测', '上次檢測', 'Last run')} ·{' '}
@@ -296,6 +310,12 @@ export function MonitorSettings({
                     />
                   )}
                 </div>
+                <MethodPicker
+                  locale={locale}
+                  method={settings.method}
+                  onChange={(method) => setOptions(selectMethod(settings, method))}
+                />
+                <StrategyOptions settings={settings} change={setOptions} locale={locale} />
                 {currentSettings.effort && !settings.effort && (
                   <small className="replace-note">
                     {tr(
@@ -376,7 +396,7 @@ export function MonitorSettings({
                   {policy.dailyLimit
                     ? policy.dailyLimit + tr(' 轮/天', ' 輪/天', ' rounds/day')
                     : tr('不限轮数', '不限輪數', 'Unlimited rounds')}
-                  {policy.recheck
+                  {policy.recheck && requestsPerTarget(settings.method) > 1
                     ? ' · ' + tr('自动复核已开启', '自動複核已開啟', 'Rechecks on')
                     : ''}
                 </span>
@@ -389,23 +409,27 @@ export function MonitorSettings({
                     ['sampleParallel', tr('样本并行', '樣本並行', 'Parallel samples'), 1, 3],
                     ['deadlineSeconds', tr('超时（秒）', '逾時（秒）', 'Deadline (sec)'), 10, 900],
                   ] as const
-                ).map(([key, label, min, max]) => (
-                  <label key={key}>
-                    {label}
-                    <input
-                      type="number"
-                      required
-                      min={min}
-                      max={max}
-                      step={1}
-                      defaultValue={settings[key]}
-                      onChange={(e) => {
-                        if (e.target.validity.valid)
-                          setOptions({ ...settings, [key]: Number(e.target.value) });
-                      }}
-                    />
-                  </label>
-                ))}
+                )
+                  .filter(
+                    ([key]) => key !== 'sampleParallel' || requestsPerTarget(settings.method) > 1,
+                  )
+                  .map(([key, label, min, max]) => (
+                    <label key={key}>
+                      {label}
+                      <input
+                        type="number"
+                        required
+                        min={min}
+                        max={max}
+                        step={1}
+                        defaultValue={settings[key]}
+                        onChange={(e) => {
+                          if (e.target.validity.valid)
+                            setOptions({ ...settings, [key]: Number(e.target.value) });
+                        }}
+                      />
+                    </label>
+                  ))}
               </div>
               <div className="policy-grid">
                 <label>
@@ -481,18 +505,20 @@ export function MonitorSettings({
                   'Local time. Equal times mean all day. Overnight windows allowed. Zero means no expiry or limit. Run now counts as one round. Delay adds up to the selected percentage.',
                 )}
               </div>
-              <label className="policy-alert">
-                <input
-                  type="checkbox"
-                  checked={!!policy.recheck}
-                  onChange={(e) => setLimits({ ...policy, recheck: e.target.checked })}
-                />
-                {tr(
-                  '首次疑似降智或明显偏离基线，5 分钟后复核一次（计入上限，常规检测更早时跳过）',
-                  '首次疑似降智或明顯偏離基線，5 分鐘後複核一次（計入上限，常規檢測更早時跳過）',
-                  'Recheck new suspected degradation or baseline drops once after 5 min. Counts toward the cap. Skipped if a regular run is due sooner.',
-                )}
-              </label>
+              {requestsPerTarget(settings.method) > 1 && (
+                <label className="policy-alert">
+                  <input
+                    type="checkbox"
+                    checked={!!policy.recheck}
+                    onChange={(e) => setLimits({ ...policy, recheck: e.target.checked })}
+                  />
+                  {tr(
+                    '首次疑似降智或明显偏离基线，5 分钟后复核一次（计入上限，常规检测更早时跳过）',
+                    '首次疑似降智或明顯偏離基線，5 分鐘後複核一次（計入上限，常規檢測更早時跳過）',
+                    'Recheck new suspected degradation or baseline drops once after 5 min. Counts toward the cap. Skipped if a regular run is due sooner.',
+                  )}
+                </label>
+              )}
             </details>
             <details className="monitor-advanced plan-group">
               <summary>
@@ -521,15 +547,15 @@ export function MonitorSettings({
             <div className="monitor-submit">
               <span>
                 {tr(
-                  `覆盖 ${covered.size}/${accounts.length} 个账号 · 每轮 ${targets.length * 3} 次请求`,
-                  `涵蓋 ${covered.size}/${accounts.length} 個帳號 · 每輪 ${targets.length * 3} 次請求`,
-                  `${covered.size}/${accounts.length} accounts covered · ${targets.length * 3} requests per round`,
+                  `覆盖 ${covered.size}/${accounts.length} 个账号 · 每轮 ${requestRange(settings, targets.length)} 次请求`,
+                  `涵蓋 ${covered.size}/${accounts.length} 個帳號 · 每輪 ${requestRange(settings, targets.length)} 次請求`,
+                  `${covered.size}/${accounts.length} accounts covered · ${requestRange(settings, targets.length)} requests per round`,
                 )}
               </span>
               <button
                 className="primary-button"
                 type="submit"
-                disabled={busy || running || !targets.length}
+                disabled={busy || running || !targets.length || !!strategyError(settings)}
               >
                 {enabled
                   ? tr('保存设置', '儲存設定', 'Save settings')

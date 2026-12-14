@@ -1,16 +1,26 @@
-import type { Account, Model, Target, Job, TargetResult, VerdictStatus } from './types';
+import type {
+  Account,
+  Model,
+  Target,
+  Job,
+  TargetResult,
+  VerdictStatus,
+  ProbeOutcome,
+} from './types';
 import { seriesByAccount, summarize, needsReview, comparableHistory } from './evidence';
+import { failureKinds } from './types';
 
 export const accountKey = (a: Account) => JSON.stringify([a.provider, a.id]);
 export const pairKey = (t: Target) => JSON.stringify([t.model, t.account]);
-export const issue = (s?: VerdictStatus) => s === 'degraded' || s === 'failed';
+export const issue = (s?: VerdictStatus | ProbeOutcome) =>
+  s === 'degraded' || s === 'failed' || s === 'missed';
 
 export function latestChecks(history: Job[]) {
   const latest = new Map<string, TargetResult>();
   for (const job of history) {
     if (['running', 'queued', 'cancelled', 'interrupted'].includes(job.state)) continue;
     for (const r of job.results) {
-      if (!r.target.account || !r.verdict || r.state === 'cancelled') continue;
+      if (r.skip || !r.target.account || !r.verdict || r.state === 'cancelled') continue;
       const key = pairKey(r.target);
       if (!latest.has(key)) latest.set(key, r);
     }
@@ -24,7 +34,7 @@ export function changesFor(job: Job, history: Job[]) {
   if (job.state === 'cancelled' || job.state === 'interrupted') return changes;
   const series = seriesByAccount(history);
   for (const r of job.results) {
-    if (!r.target.account || !r.verdict || r.state === 'cancelled') continue;
+    if (r.skip || !r.target.account || !r.verdict || r.state === 'cancelled') continue;
     const key = JSON.stringify([r.target.model.split('/')[0], r.target.account]);
     const prior = series.get(key)?.get(r.target.model) ?? [];
     const current = { job, result: r, verdict: r.verdict };
@@ -34,8 +44,13 @@ export function changesFor(job: Job, history: Job[]) {
     if (
       from !== to &&
       ((needsReview(to) && to !== 'recovering') ||
+        (to === 'pending' && !!r.steps) ||
         recovered ||
-        (to === 'normal' && (from === 'failed' || from === 'drift')))
+        (to === 'passed' &&
+          !!from &&
+          needsReview(from) &&
+          (!r.steps || failureKinds.some((k) => k === from) || from === 'failed')) ||
+        (to === 'normal' && from && ['failed', 'drift', ...failureKinds].includes(from)))
     )
       changes.push({ resultId: r.id, from, to });
   }

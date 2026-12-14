@@ -36,11 +36,25 @@ export function parseDraft(input: MonitorDraft): MonitorDraft {
 export class LocalData {
   private readonly draftPath: string;
   private readonly backupPath: string;
+  private readonly retentionPath: string;
   private pending = Promise.resolve();
   constructor(dir: string, demo: boolean) {
     const prefix = demo ? 'demo-' : '';
     this.draftPath = join(dir, prefix + 'monitor-draft.json');
+    this.retentionPath = join(dir, prefix + 'retention.json');
     this.backupPath = join(dir, prefix + 'backup.json');
+  }
+  async retention() {
+    try {
+      const days = JSON.parse(await readFile(this.retentionPath, 'utf8')).days;
+      return Number.isInteger(days) && days >= 1 && days <= 3650 ? days : 0;
+    } catch {
+      return 0;
+    }
+  }
+  async setRetention(days: number) {
+    if (!Number.isInteger(days) || days < 0 || days > 3650) throw Error('Invalid retention days');
+    await writeLocal(this.retentionPath, { days });
   }
   async draft(base: number) {
     await this.pending;

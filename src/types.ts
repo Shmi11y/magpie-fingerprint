@@ -12,9 +12,15 @@ export interface Model {
   nativeEndpoints: string[];
 }
 export interface Account {
+  quota?: QuotaSnapshot;
   id: string;
   name: string;
   provider: string;
+}
+export interface QuotaSnapshot {
+  state: 'available' | 'empty';
+  readAt: number;
+  validUntil: number;
 }
 export interface Target {
   model: string;
@@ -24,6 +30,11 @@ export interface Target {
   accountName?: string;
 }
 export interface RunConfig {
+  method?: TestMethod;
+  selectedTests?: SingleMethod[];
+  question?: CustomQuestion;
+  auditPercent?: number;
+  accountLimit?: number;
   targets: Target[];
   /** The account every target is pinned to, and its name; absent in jobs saved before 0.2.2 and when the targets differ. */
   account?: string;
@@ -57,6 +68,12 @@ export interface Preset extends PresetInput {
   usage?: { day: string; rounds: number };
 }
 export interface Provenance {
+  sentAt?: number;
+  usage?: TokenUsage;
+  retryAt?: number;
+  httpStatus?: number;
+  numbersPerSecond?: number;
+  failure?: FailureKind;
   session: string;
   requestedModel: string;
   provider?: string;
@@ -67,9 +84,84 @@ export interface Provenance {
   streamNormalization?: 'chat-done-after-stop';
 }
 export type VerdictStatus = 'normal' | 'degraded' | 'pending' | 'failed';
-export type MonitorStatus = VerdictStatus | 'high' | 'volatile' | 'recovering' | 'drift';
+export const singles = [
+  'fingerprint',
+  'ciallo',
+  'carwash',
+  'ice',
+  'liars',
+  'format',
+  'candy',
+  'math',
+  'trace',
+  'zebra',
+  'ledger',
+  'schedule',
+  'pelican',
+  'animation',
+  'custom',
+] as const;
+export const methods = ['smart', ...singles, 'combo'] as const;
+export type SingleMethod = (typeof singles)[number];
+export interface CustomQuestion {
+  prompt: string;
+  rule: 'exact' | 'contains' | 'json' | 'manual';
+  answer: string;
+}
+export interface TokenUsage {
+  input?: number;
+  output?: number;
+  reasoning?: number;
+  total?: number;
+}
+export interface Grade {
+  score: number;
+  checks: { field: string; expected: string; actual: string; passed: boolean }[];
+  format: boolean;
+  answer: 'pass' | 'partial' | 'fail' | 'unknown';
+}
+export interface Step {
+  method: SingleMethod;
+  start: number;
+  count: number;
+  state: TargetResult['state'];
+  grade?: Grade;
+  verdict?: AccountVerdict;
+  error?: string;
+}
+export type Skip = 'quota' | 'budget' | 'cooldown' | 'bank';
+export const questionVersion = '13.1';
+export type TestMethod = (typeof methods)[number];
+export type ProbeMethod = Exclude<SingleMethod, 'fingerprint'>;
+export const requestsPerTarget = (method?: TestMethod) =>
+  !method || method === 'fingerprint' ? 3 : 1;
+export type ProbeOutcome = 'passed' | 'missed' | 'visual';
+export function requestRange(settings: RunSettings, n = 1) {
+  const count =
+    settings.method === 'combo'
+      ? (settings.selectedTests ?? []).reduce((v, m) => v + requestsPerTarget(m), 0)
+      : requestsPerTarget(settings.method);
+  return settings.method === 'smart' && n > 0 ? n + '–' + n * 6 : String(n * count);
+}
+export const failureKinds = [
+  'quota',
+  'available429',
+  'rate',
+  'overload',
+  'unavailable503',
+  'timeout',
+  'blocked',
+  'limited',
+  'mixed',
+] as const;
+export type FailureKind = (typeof failureKinds)[number];
+export type MonitorStatus =
+  VerdictStatus | 'high' | 'volatile' | 'recovering' | 'drift' | FailureKind | ProbeOutcome;
 export type ManualVerdict = Exclude<VerdictStatus, 'failed'>;
 export type VerdictReason =
+  | 'combined'
+  | 'skipped'
+  | 'probe'
   | 'match'
   | 'different'
   | 'uncertain'
@@ -79,6 +171,8 @@ export type VerdictReason =
   | 'run-failed'
   | 'cancelled';
 export interface AccountVerdict {
+  probe?: ProbeOutcome;
+  failure?: FailureKind;
   automatic: VerdictStatus;
   reason: VerdictReason;
   expected?: { model: string; probability: number };
@@ -86,6 +180,17 @@ export interface AccountVerdict {
   override?: { status: ManualVerdict; updatedAt: string };
 }
 export interface TargetResult {
+  strategy?: 'smart' | 'combo';
+  steps?: Step[];
+  grade?: Grade;
+  skip?: Skip;
+  audit?: boolean;
+  recheck?: boolean;
+  retryAt?: number;
+  service?: FailureKind | 'error';
+  quotaChange?: { name: string; points: number }[];
+  probeMethod?: ProbeMethod;
+  quota?: QuotaSnapshot;
   id: string;
   target: Target;
   api: Api;
@@ -107,6 +212,7 @@ export interface Job {
   targeted?: boolean;
   state: 'queued' | 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
   config: RunConfig;
+  questionVersion?: string;
   challenges: Challenge[];
   results: TargetResult[];
   bank: { builtAt: string; sdk: string };
@@ -124,6 +230,8 @@ export interface MonitorDraft {
   policy: import('./monitor-policy').MonitorPolicy;
 }
 export interface Bootstrap {
+  requestsToday?: number;
+  retentionDays?: number;
   monitorDraft?: MonitorDraft;
   version: string;
   demo: boolean;
@@ -141,6 +249,7 @@ export interface Bootstrap {
   bankError?: string;
 }
 export type Updates = Pick<Bootstrap, 'presets' | 'historyRevision' | 'monitorRunning'> & {
+  requestsToday?: number;
   jobs?: Job[];
   catalog?: Pick<Bootstrap, 'models' | 'accounts'>;
 };

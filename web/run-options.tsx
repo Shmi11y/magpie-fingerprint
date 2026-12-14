@@ -1,4 +1,6 @@
 import { AppMenu } from './AppMenu';
+import { requestsPerTarget, requestRange } from '../src/types';
+import { methodLabel } from './method';
 import type { Locale } from './locale';
 import type { RunSettings } from '../src/types';
 import { DEFAULT_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES, type Preset } from '../src/types';
@@ -87,14 +89,16 @@ export function SamplingOptions({
           />
         </div>
       </div>
-      <label className="policy-alert">
-        <input
-          type="checkbox"
-          checked={settings.strict}
-          onChange={(e) => onChange({ ...settings, strict: e.target.checked })}
-        />
-        {tr('仅接受完整的 3 条采样', '僅接受完整的 3 條取樣', 'Require all three samples')}
-      </label>
+      {requestsPerTarget(settings.method) > 1 && (
+        <label className="policy-alert">
+          <input
+            type="checkbox"
+            checked={settings.strict}
+            onChange={(e) => onChange({ ...settings, strict: e.target.checked })}
+          />
+          {tr('仅接受完整的 3 条采样', '僅接受完整的 3 條取樣', 'Require all three samples')}
+        </label>
+      )}
     </>
   );
 }
@@ -142,7 +146,8 @@ export function ConvertPlan({
     >
       <strong>
         {tr('定时检测', '定時檢測', 'Recurring test')} · {provider} · {model} ·{' '}
-        {tr('思考强度', '思考強度', 'Effort')} {settings.effort || tr('默认', '預設', 'Default')}
+        {methodLabel(settings.method, locale)} · {tr('思考强度', '思考強度', 'Effort')}{' '}
+        {settings.effort || tr('默认', '預設', 'Default')}
       </strong>
       <div className="interval-row">
         <label>
@@ -168,7 +173,7 @@ export function ConvertPlan({
         />
         <span>
           {tr('检测全部账号', '檢測全部帳號', 'Test all accounts')} · {accounts}{' '}
-          {tr('个账号', '個帳號', 'accounts')} · {accounts * 3}{' '}
+          {tr('个账号', '個帳號', 'accounts')} · {requestRange(settings, accounts)}{' '}
           {tr('次请求/轮', '次請求/輪', 'requests/round')}
         </span>
       </div>

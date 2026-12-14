@@ -132,8 +132,24 @@ test('quick actions respect overrides, retain a valid result after cancel and di
     <AlertCenter jobs={[c]} locale="zh-Hans" onRead={async () => {}} />,
   );
   expect(html).toContain('已恢复正常');
-  expect(html).toContain('<details class="lab-alerts">');
+  expect(html).toContain('aria-label="状态变化 · 未读 1"');
+  expect(html).toContain('class="unread-count"');
+  expect(html).toContain('aria-label="关闭通知"');
   expect(html).not.toContain('Demo A');
+});
+
+test('notifications keep a compact trigger after all rounds are read', () => {
+  const html = renderToStaticMarkup(
+    <AlertCenter
+      jobs={[{ ...demoHistory(), alert: 'read' }]}
+      locale="zh-Hans"
+      onRead={async () => {}}
+    />,
+  );
+  expect(html).toContain('aria-label="状态变化 · 未读 0"');
+  expect(html).toContain('暂无未读通知');
+  expect(html).not.toContain('unread-count');
+  expect(html).not.toContain('标为已读');
 });
 
 test('automatic tests default to Codex without selecting a model or changing an existing plan', () => {

@@ -1,10 +1,24 @@
-import { seriesByAccount, Trend, score } from './telemetry';
+import { seriesByAccount, Trend, score, statusOf } from './telemetry';
+import { accountHealth, performanceByResult, healthFlags, type HealthFlag } from '../src/health';
+import { HealthCells, HealthDetails, HealthRules, healthLabels } from './health';
 import { MagnifyingGlass, CaretDown } from '@phosphor-icons/react';
 import { useMemo, useState, useEffect, useRef } from 'react';
 import type { MonitorPolicy } from '../src/monitor-policy';
 import { accountKey } from '../src/account-monitor';
 import { summarize, comparisons, needsReview, type Comparison } from '../src/evidence';
-import { signals, ComparisonNote, EvidencePanel, EvidenceRules, pct } from './monitor-evidence';
+import {
+  failureHints,
+  failureLabels,
+  signals,
+  ComparisonNote,
+  EvidencePanel,
+  EvidenceRules,
+  pct,
+} from './monitor-evidence';
+import { failureKinds, type FailureKind } from '../src/types';
+import { requestRange, type RunSettings, type TestMethod } from '../src/types';
+import { skipText } from './comparison';
+import { MethodPicker, methodLabel } from './method';
 import type {
   Account,
   AccountVerdict,
@@ -34,7 +48,8 @@ type VerdictChange = (
 const translate = (locale: Locale, hans: string, hant: string, en: string) =>
   locale === 'en' ? en : locale === 'zh-Hant' ? hant : hans;
 
-function statusLabel(locale: Locale, status: VerdictStatus) {
+function statusLabel(locale: Locale, status: VerdictStatus, failure?: FailureKind) {
+  if (status === 'failed' && failure) return failureLabels(locale)[failure];
   const labels = {
     normal: ['正常', '正常', 'Normal'],
     degraded: ['疑似降智', '疑似降智', 'Suspected degradation'],
@@ -46,7 +61,23 @@ function statusLabel(locale: Locale, status: VerdictStatus) {
 }
 
 function reasonLabel(locale: Locale, verdict: AccountVerdict) {
+  if (verdict.failure) return failureHints(locale)[verdict.failure];
   const reasons = {
+    combined: [
+      '综合本轮有效回答，风格变化仅作提示。',
+      '綜合本輪有效回覆，風格變化僅作提示。',
+      'Based on valid replies. Style alone is inconclusive.',
+    ],
+    skipped: [
+      '本轮跳过，保留上次能力结果。',
+      '本輪略過，保留上次能力結果。',
+      'Skipped. Prior capability retained.',
+    ],
+    probe: [
+      '社区测试只反映本次回答，不能单独证明模型降智。',
+      '社群測試僅反映本次回答，不能單獨證明模型降智。',
+      'This check describes one reply and does not establish degradation.',
+    ],
     match: [
       '目标型号排名第一，且达到匹配阈值。',
       '目標型號排名第一，且達到符合門檻。',
@@ -92,11 +123,36 @@ function reasonLabel(locale: Locale, verdict: AccountVerdict) {
   return translate(locale, hans, hant, en);
 }
 
-export function VerdictBadge({ verdict, locale }: { verdict: AccountVerdict; locale: Locale }) {
+export function VerdictBadge({
+  verdict,
+  locale,
+  method,
+}: {
+  verdict: AccountVerdict;
+  locale: Locale;
+  method?: TestMethod;
+}) {
   const status = verdict.override?.status ?? verdict.automatic;
+  if (method === 'ciallo' && verdict.probe && !verdict.override)
+    return (
+      <span className={'verdict-badge ' + verdict.probe} title={reasonLabel(locale, verdict)}>
+        {verdict.probe === 'passed'
+          ? translate(locale, '快测正常', '快測正常', 'Quick check passed')
+          : translate(locale, '待观察', '待觀察', 'Watch')}
+      </span>
+    );
+  if (verdict.probe && !verdict.override)
+    return (
+      <span className={'verdict-badge ' + verdict.probe} title={reasonLabel(locale, verdict)}>
+        {signals(locale)[verdict.probe]}
+      </span>
+    );
   return (
-    <span className={`verdict-badge ${status}`}>
-      {statusLabel(locale, status)}
+    <span
+      className={`verdict-badge ${status === 'failed' ? (verdict.failure ?? status) : status}`}
+      title={reasonLabel(locale, verdict)}
+    >
+      {statusLabel(locale, status, verdict.failure)}
       {verdict.override && <small>{translate(locale, '人工', '人工', 'Manual')}</small>}
     </span>
   );
@@ -119,7 +175,10 @@ export function VerdictEditor({
       value={verdict.override?.status ?? ''}
       disabled={busy}
       options={[
-        { value: '', label: `${automatic} · ${statusLabel(locale, verdict.automatic)}` },
+        {
+          value: '',
+          label: `${automatic} · ${verdict.probe ? signals(locale)[verdict.probe] : statusLabel(locale, verdict.automatic, verdict.failure)}`,
+        },
         ...MANUAL_VERDICTS.map((status) => ({
           value: status,
           label: `${translate(locale, '标为', '標為', 'Mark as')} ${statusLabel(locale, status)}`,
@@ -214,9 +273,10 @@ function AccountPanel({
   );
 }
 export function AccountVerdicts({
-  alerts,
   busy,
   onTest,
+  initialMethod,
+  quickSettings,
   policy,
   provider: selectedProvider,
   onProviderChange,
@@ -228,10 +288,11 @@ export function AccountVerdicts({
   onChange,
   renderDetails,
 }: {
-  alerts?: React.ReactNode;
   provider: string;
   busy?: boolean;
-  onTest?: (targets: Target[]) => void;
+  onTest?: (targets: Target[], method: TestMethod) => void;
+  initialMethod?: TestMethod;
+  quickSettings?: RunSettings;
   policy?: MonitorPolicy;
   onProviderChange: (provider: string) => void;
   jobs: Job[];
@@ -250,10 +311,13 @@ export function AccountVerdicts({
   const members = provider ? accounts.filter((account) => account.provider === provider) : [];
   const latest = useMemo(() => seriesByAccount(jobs, provider), [jobs, provider]);
   const peers = useMemo(() => comparisons(jobs), [jobs]);
+  const performance = useMemo(() => performanceByResult(jobs), [jobs]);
   const tr = (a: string, b: string, c: string) => translate(locale, a, b, c);
   const [search, setSearch] = useState('');
   const [onlyIssues, setOnlyIssues] = useState(false);
   const [confirmBatch, setConfirmBatch] = useState('');
+  const [quickChoice, setQuickChoice] = useState<TestMethod>();
+  const quickMethod = quickChoice ?? initialMethod ?? 'fingerprint';
   const [choosing, setChoosing] = useState('');
   const [chosen, setChosen] = useState('');
   const providerModels = availableModels.filter((m) => m.provider === provider);
@@ -264,13 +328,18 @@ export function AccountVerdicts({
     'high',
     'degraded',
     'volatile',
+    'review',
     'drift',
     'broad',
     'recovering',
+    'missed',
+    'visual',
+    ...failureKinds,
     'failed',
     'pending',
     'unavailable',
     'untested',
+    'passed',
     'normal',
   ] as const;
   const displayOrder = [
@@ -279,13 +348,19 @@ export function AccountVerdicts({
     'volatile',
     'review',
     'recovering',
+    'missed',
+    'visual',
+    'passed',
+    ...failureKinds,
     'failed',
     'pending',
     'normal',
     'untested',
     'unavailable',
   ];
-  const [filter, setFilter] = useState<(typeof priority)[number] | 'review'>();
+  const [filter, setFilter] = useState<
+    (typeof priority)[number] | 'review' | 'emptyNow' | HealthFlag
+  >();
   const [detail, setDetail] = useState<string>();
   const [detailModel, setDetailModel] = useState<string>();
   const [modelFilter, setModelFilter] = useState('');
@@ -305,11 +380,26 @@ export function AccountVerdicts({
           : [...(results?.keys() ?? [])];
 
       const recovered = new Set<string>();
+      const quotaNow =
+        account.quota && account.quota.validUntil > Date.now() ? account.quota.state : undefined;
+      const health = models.map((model) => {
+        const points = results?.get(model);
+        return points?.length ? accountHealth(points, performance) : undefined;
+      });
       const statuses = models.map((model) => {
         if (!available.has(model)) return 'unavailable';
         const series = results?.get(model);
         if (!series?.length) return 'untested';
         const point = series[0];
+        if (point.result.skip && !point.verdict.override)
+          return point.result.skip === 'quota' ? 'quota' : 'pending';
+        if (
+          point.result.steps &&
+          point.verdict.automatic === 'pending' &&
+          !point.verdict.probe &&
+          !point.verdict.override
+        )
+          return 'review';
         if (point.verdict.automatic === 'degraded' && peers.get(point.result)?.broad)
           return 'broad';
         const assessment = summarize(series);
@@ -319,15 +409,31 @@ export function AccountVerdicts({
       const status =
         priority.find((s) => statuses.includes(s)) ??
         (providers.has(account.provider) ? 'untested' : 'unavailable');
-      const primary = models[statuses.indexOf(status)];
+      const flags = [
+        ...new Set(health.flatMap((h, i) => (available.has(models[i]) ? (h?.flags ?? []) : []))),
+      ];
+      const flagged = health.findIndex(
+        (h, i) => available.has(models[i]) && h?.flags.some((f) => filter === f),
+      );
+      const primary = models[flagged >= 0 ? flagged : statuses.indexOf(status)];
       const issues = models
-        .filter((_, i) => needsReview(statuses[i]) || statuses[i] === 'broad')
+        .filter(
+          (model, i) =>
+            available.has(model) &&
+            (needsReview(statuses[i]) ||
+              statuses[i] === 'review' ||
+              statuses[i] === 'broad' ||
+              !!health[i]?.flags.length),
+        )
         .map((model) => ({ model, account: account.id, accountName: account.name }));
       return {
         key,
         account,
         results,
         models,
+        health,
+        flags,
+        quotaNow,
         status: status === 'drift' || status === 'broad' ? ('review' as const) : status,
         primary,
         issues,
@@ -335,26 +441,41 @@ export function AccountVerdicts({
         recovered: recovered.has(primary),
       };
     })
-    .sort((a, b) => displayOrder.indexOf(a.status) - displayOrder.indexOf(b.status));
-  const activeFilter = rows.some((row) => row.status === filter) ? filter : undefined;
+    .sort(
+      (a, b) =>
+        Number(b.flags.includes('frequent429')) - Number(a.flags.includes('frequent429')) ||
+        displayOrder.indexOf(a.status) - displayOrder.indexOf(b.status),
+    );
+  const matches = (row: (typeof rows)[number], value: typeof filter) =>
+    value === 'emptyNow'
+      ? row.quotaNow === 'empty'
+      : row.status === value || row.flags.some((f) => f === value);
+  const activeFilter = rows.some((row) => matches(row, filter)) ? filter : undefined;
   const query = search.trim().toLowerCase();
   const visible = rows.filter(
     (row) =>
-      (!activeFilter || row.status === activeFilter) &&
+      (!activeFilter || matches(row, activeFilter)) &&
       (!onlyIssues || row.issues.length > 0) &&
       [row.account.id, row.account.name, row.account.provider, ...row.models]
         .join(' ')
         .toLowerCase()
         .includes(query),
   );
-  const retests = visible.flatMap(({ account, issues }) => {
+  const retests = visible.flatMap(({ account, issues, quotaNow, models, health }) => {
+    if (quotaNow === 'empty') return [];
     const matchesAccount = [account.id, account.name, provider].some((value) =>
       value?.toLowerCase().includes(query),
     );
-    return issues.filter((t) => matchesAccount || t.model.toLowerCase().includes(query));
+    return issues.filter(
+      (t) =>
+        (matchesAccount || t.model.toLowerCase().includes(query)) &&
+        (!healthFlags.some((f) => f === activeFilter) ||
+          health[models.indexOf(t.model)]?.flags.some((f) => f === activeFilter)),
+    );
   });
   const affected = new Set(retests.map((t) => t.account));
-  const signature = JSON.stringify(retests);
+  const attention = visible.filter((r) => r.issues.length);
+  const signature = JSON.stringify([quickMethod, retests]);
   const currentRow = visible.find((row) => row.key === detail && row.models.length);
   const warnings = new Set<Comparison>();
   for (const row of visible)
@@ -365,6 +486,8 @@ export function AccountVerdicts({
     }
   const labels = {
     ...signals(locale),
+    ...healthLabels(locale),
+    emptyNow: tr('当前无额度', '目前無額度', 'No quota now'),
     review: tr('待复核', '待複核', 'Review'),
     normal: tr('正常', '正常', 'Normal'),
     degraded: tr('疑似降智', '疑似降智', 'Suspected'),
@@ -373,6 +496,8 @@ export function AccountVerdicts({
     untested: tr('未检测', '未檢測', 'Not tested'),
     unavailable,
   };
+  const failureTitles: Partial<Record<(typeof rows)[number]['status'], string>> =
+    failureHints(locale);
   const picker = (
     <ProviderPicker
       accounts={accounts}
@@ -385,7 +510,6 @@ export function AccountVerdicts({
     return (
       <div className="list account-picker">
         {picker}
-        {alerts}
         <p className="muted-line">
           {!accounts.length
             ? tr(
@@ -455,6 +579,15 @@ export function AccountVerdicts({
           </small>
         )}
         {onTest && (
+          <MethodPicker
+            compact
+            savedMethod={initialMethod}
+            locale={locale}
+            method={quickMethod}
+            onChange={setQuickChoice}
+          />
+        )}
+        {onTest && (
           <button
             type="button"
             className="secondary-button retry-issues"
@@ -470,7 +603,8 @@ export function AccountVerdicts({
           <span>
             {provider} · {affected.size} {tr('个账号', '個帳號', 'accounts')} · {retests.length}{' '}
             {tr('个异常组合', '個異常組合', 'affected pairs')} · {tr('预计', '預計', 'Est.')}{' '}
-            {retests.length * 3} {tr('次请求', '次請求', 'requests')}
+            {requestRange({ ...quickSettings, method: quickMethod } as RunSettings, retests.length)}{' '}
+            {tr('次请求', '次請求', 'requests')} · {methodLabel(quickMethod, locale)}
           </span>
           <div className="lab-flex">
             <button type="button" className="secondary-button" onClick={() => setConfirmBatch('')}>
@@ -482,7 +616,7 @@ export function AccountVerdicts({
               disabled={busy}
               onClick={() => {
                 setConfirmBatch('');
-                onTest(retests);
+                onTest(retests, quickMethod);
               }}
             >
               {tr('开始复测', '開始複測', 'Retest')}
@@ -504,6 +638,11 @@ export function AccountVerdicts({
         </button>
         {(
           [
+            ...healthFlags,
+            'emptyNow',
+            'passed',
+            'missed',
+            'visual',
             'normal',
             'high',
             'degraded',
@@ -511,12 +650,13 @@ export function AccountVerdicts({
             'review',
             'recovering',
             'pending',
+            ...failureKinds,
             'failed',
             'untested',
             'unavailable',
           ] as const
         ).map((status) => {
-          const count = rows.filter((row) => row.status === status).length;
+          const count = rows.filter((row) => matches(row, status)).length;
           if (!count) return null;
           return (
             <button
@@ -547,32 +687,80 @@ export function AccountVerdicts({
                 className={'status-columns status-head' + (onTest ? ' has-actions' : '')}
                 aria-hidden="true"
               >
-                <span>{tr('账号', '帳號', 'Account')}</span>
-                <span>{tr('状态', '狀態', 'Status')}</span>
-                <span>{tr('模型', '模型', 'Model')}</span>
-                <span>{tr('目标概率', '目標機率', 'Target')}</span>
+                <span>{tr('账号 / 模型', '帳號 / 模型', 'Account / model')}</span>
+                <span>{tr('能力 / 服务', '能力 / 服務', 'Ability / service')}</span>
+                <span>{tr('指纹', '指紋', 'Match')}</span>
+                <span>{tr('速度', '速度', 'Speed')}</span>
+                <span
+                  title={tr(
+                    '最近 7 天有额度时出现 429 的轮次',
+                    '最近 7 天有額度時出現 429 的輪次',
+                    '429 with quota in 7 days',
+                  )}
+                >
+                  {tr('有额 429', '有額 429', '429')}
+                </span>
+                <span>{tr('过载', '過載', 'Load')}</span>
                 <span className="spark">{tr('近期趋势', '近期趨勢', 'Trend')}</span>
-                <span className="status-time">{tr('最近检测', '最近檢測', 'Last test')}</span>
+                <span className="status-time">{tr('检测时间', '檢測時間', 'Tested')}</span>
               </div>
               {visible.map(
-                ({ key, account, models, results, status, primary, statuses, recovered }) => {
-                  const summary = results?.get(primary)?.[0];
+                ({
+                  key,
+                  account,
+                  models,
+                  results,
+                  status: overall,
+                  primary,
+                  statuses,
+                  recovered,
+                  health,
+                  quotaNow,
+                }) => {
+                  const h = health[models.indexOf(primary)];
+                  const current = statuses[models.indexOf(primary)];
+                  const status =
+                    current === 'drift' || current === 'broad' ? 'review' : (current ?? overall);
+                  const series = results?.get(primary) ?? [];
+                  const summary = series[0];
+                  const capability = series.find(
+                    (p) =>
+                      p.verdict.override ||
+                      (!p.result.skip &&
+                        p.verdict.automatic !== 'failed' &&
+                        p.verdict.probe !== 'visual'),
+                  );
+                  const service =
+                    quotaNow === 'empty'
+                      ? labels.emptyNow
+                      : summary?.result.skip
+                        ? skipText(summary.result.skip, locale)
+                        : summary?.verdict.automatic === 'failed'
+                          ? labels[summary.verdict.failure ?? 'failed']
+                          : h?.flags.length
+                            ? labels[h.flags[0]]
+                            : summary
+                              ? tr('服务正常', '服務正常', 'Service OK')
+                              : '—';
                   const expanded = detail === key;
                   const name = account.name || account.id;
                   const modelName = (id: string) => id.slice(account.provider.length + 1);
                   const caption = tr('趋势与详情', '趨勢與詳情', 'Trend & details');
                   const timestamp = summary && new Date(summary.job.createdAt);
                   const stale = !!(
-                    timestamp &&
+                    h?.last &&
                     policy?.maxAgeHours &&
-                    Date.now() - timestamp.getTime() > policy.maxAgeHours * 3600000
+                    Date.now() - Date.parse(h.last.job.createdAt) > policy.maxAgeHours * 3600000
                   );
                   const excluded = policy?.excluded?.includes(key);
                   const testModel = available.has(primary) ? primary : undefined;
                   const run = (id: string) => {
                     setChoosing('');
                     setConfirmBatch('');
-                    onTest?.([{ model: id, account: account.id, accountName: account.name }]);
+                    onTest?.(
+                      [{ model: id, account: account.id, accountName: account.name }],
+                      quickMethod,
+                    );
                   };
                   const Row = models.length ? 'button' : 'div';
                   return (
@@ -592,25 +780,58 @@ export function AccountVerdicts({
                               }
                             : {})}
                         >
-                          <span
-                            className="status-name"
-                            title={name === account.id ? name : name + ' · ' + account.id}
-                          >
-                            {excluded && (
-                              <small className="skip-tag">
-                                {tr('已排除', '已排除', 'Excluded')}
-                              </small>
-                            )}
-                            {name}
+                          <span className="health-identity">
+                            <span
+                              className="status-name"
+                              title={name === account.id ? name : name + ' · ' + account.id}
+                            >
+                              {excluded && (
+                                <small className="skip-tag">
+                                  {tr('已排除', '已排除', 'Excluded')}
+                                </small>
+                              )}
+                              {name}
+                            </span>
+                            <span className="status-model" title={primary}>
+                              {quotaNow === 'empty' && (
+                                <small className="quota-empty">{labels.emptyNow}</small>
+                              )}
+                              <span>
+                                {summary?.job.config.method &&
+                                  methodLabel(summary.job.config.method, locale) + ' · '}
+                                {primary ? modelName(primary) : '—'}
+                              </span>
+                              {models.length > 1 && <small>+{models.length - 1}</small>}
+                            </span>
                           </span>
                           <span className="status-mark">
-                            {recovered ? (
+                            {summary &&
+                            !summary.verdict.override &&
+                            (summary.result.skip || summary.verdict.automatic === 'failed') ? (
+                              capability ? (
+                                <span
+                                  title={new Date(capability.job.createdAt).toLocaleString(locale)}
+                                >
+                                  <VerdictBadge
+                                    locale={locale}
+                                    method={capability.result.probeMethod}
+                                    verdict={capability.verdict}
+                                  />{' '}
+                                  <small>{tr('上次', '上次', 'Prior')}</small>
+                                </span>
+                              ) : (
+                                <span className="lab-meta">{labels.untested}</span>
+                              )
+                            ) : recovered ? (
                               <span className="verdict-badge normal">
                                 {tr('已恢复', '已恢復', 'Recovered')}
                               </span>
                             ) : summary &&
                               status !== 'unavailable' &&
-                              status !== summary.verdict.automatic &&
+                              status !==
+                                (summary.verdict.failure ??
+                                  summary.verdict.probe ??
+                                  summary.verdict.automatic) &&
                               !summary.verdict.override ? (
                               <span
                                 className={'verdict-badge ' + status}
@@ -619,30 +840,46 @@ export function AccountVerdicts({
                                 {labels[status]}
                               </span>
                             ) : summary && status !== 'unavailable' ? (
-                              <VerdictBadge verdict={summary.verdict} locale={locale} />
+                              <VerdictBadge
+                                verdict={summary.verdict}
+                                locale={locale}
+                                method={summary.result.probeMethod}
+                              />
                             ) : (
                               <span className="lab-meta">{labels[status]}</span>
                             )}
+                            <small
+                              className={
+                                summary?.verdict.failure
+                                  ? 'verdict-badge ' + summary.verdict.failure + ' service-state'
+                                  : 'service-state'
+                              }
+                            >
+                              {service}
+                            </small>
                           </span>
                           <span
-                            className="status-model"
+                            className="status-score"
+                            data-label={tr('指纹', '指紋', 'Fingerprint')}
                             title={
-                              primary ??
-                              (status === 'untested'
-                                ? tr('未配置监测模型', '未設定監測型號', 'No monitored model')
-                                : unavailable)
+                              h?.last
+                                ? labels[h.last.verdict.automatic] +
+                                  ' · ' +
+                                  new Date(h.last.job.createdAt).toLocaleString(locale)
+                                : undefined
                             }
                           >
-                            <span>{primary ? modelName(primary) : '—'}</span>
-                            {models.length > 1 && <small>+{models.length - 1}</small>}
+                            {h?.last ? (
+                              <>
+                                {score(h.last)}
+                                {h.last !== summary && <small>{tr('上次', '上次', 'Prior')}</small>}
+                              </>
+                            ) : (
+                              '—'
+                            )}
+                            {stale && <small>{tr('已过期', '已過期', 'Stale')}</small>}
                           </span>
-                          <span className="status-score">
-                            {stale
-                              ? tr('已过期', '已過期', 'Stale')
-                              : summary
-                                ? score(summary)
-                                : '—'}
-                          </span>
+                          <HealthCells health={h} locale={locale} />
                           <span className="spark" aria-hidden="true">
                             {(results?.get(primary)?.length ?? 0) < 2
                               ? '—'
@@ -653,8 +890,8 @@ export function AccountVerdicts({
                                   .map((p) => (
                                     <i
                                       key={p.job.id}
-                                      className={p.verdict.override?.status ?? p.verdict.automatic}
-                                      title={score(p)}
+                                      className={statusOf(p)}
+                                      title={labels[statusOf(p)] + ' · ' + score(p)}
                                       style={{
                                         height:
                                           (p.verdict.expected
@@ -770,7 +1007,10 @@ export function AccountVerdicts({
                           className="secondary-button"
                           disabled={busy || !available.has(model)}
                           onClick={() =>
-                            onTest?.([{ model, account: account.id, accountName: account.name }])
+                            onTest?.(
+                              [{ model, account: account.id, accountName: account.name }],
+                              quickMethod,
+                            )
                           }
                         >
                           {tr('复测此模型', '複測此模型', 'Retest model')}
@@ -789,6 +1029,14 @@ export function AccountVerdicts({
                       )}
                     </div>
                     {entry && (
+                      <HealthDetails
+                        account={account}
+                        locale={locale}
+                        entry={entry}
+                        health={currentRow.health[models.indexOf(model)]!}
+                      />
+                    )}
+                    {entry && !entry.result.probeMethod && !entry.result.steps && (
                       <EvidencePanel
                         points={points}
                         group={peers.get(entry.result)}
@@ -814,32 +1062,43 @@ export function AccountVerdicts({
               <header>
                 <strong>{tr('需要关注', '需要關注', 'Needs attention')}</strong>
                 <span>
-                  {affected.size} / {visible.length}
+                  {attention.length} / {visible.length}
                 </span>
               </header>
-              {!affected.size ? (
+              {!attention.length ? (
                 <p className="lab-meta">
                   {tr('当前列表暂无异常', '目前清單暫無異常', 'No issues in this list')}
                 </p>
               ) : (
-                visible
-                  .filter((r) => affected.has(r.account.id))
-                  .slice(0, 5)
-                  .map((r) => (
-                    <button
-                      type="button"
-                      key={r.key}
-                      onClick={() => {
-                        setDetailModel(undefined);
-                        setDetail(r.key);
-                      }}
+                attention.slice(0, 5).map((r) => (
+                  <button
+                    type="button"
+                    key={r.key}
+                    onClick={() => {
+                      setDetailModel(
+                        r.status === 'quota'
+                          ? undefined
+                          : r.models.find((_, i) =>
+                              r.health[i]?.flags.some((f) => f === r.flags[0]),
+                            ),
+                      );
+                      setDetail(r.key);
+                    }}
+                  >
+                    <span>{r.account.name || r.account.id}</span>
+                    <small
+                      className={
+                        'verdict-badge ' +
+                        (r.status === 'quota' ? r.status : (r.flags[0] ?? r.status))
+                      }
+                      title={failureTitles[r.status]}
                     >
-                      <span>{r.account.name || r.account.id}</span>
-                      <small className={'verdict-badge ' + r.status}>{labels[r.status]}</small>
-                    </button>
-                  ))
+                      {labels[r.status === 'quota' ? r.status : (r.flags[0] ?? r.status)]}
+                    </small>
+                  </button>
+                ))
               )}
-              {affected.size > 5 && (
+              {attention.length > 5 && (
                 <button
                   type="button"
                   className="text"
@@ -865,13 +1124,13 @@ export function AccountVerdicts({
                 ))}
               </details>
             )}
-            {alerts}
           </div>
         </aside>
       </div>
       <details className="verdict-rules">
         <summary>{translate(locale, '自动判定规则', '自動判定規則', 'Automatic rules')}</summary>
         <EvidenceRules locale={locale} />
+        <HealthRules locale={locale} />
         <p className="muted-line">
           {translate(
             locale,

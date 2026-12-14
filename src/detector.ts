@@ -6,8 +6,10 @@ import {
   type Sample,
 } from '../vendor/lmfpd-sdk/index.js';
 import { resolveAccount } from './accounts';
-import { MAX_TARGETS } from './types';
+import { MAX_TARGETS, questionVersion } from './types';
 import { readSettings } from './run-settings';
+import { prompts } from './probes';
+import { requestProbe } from './probe-request';
 import type {
   Account,
   Api,
@@ -29,7 +31,7 @@ type SampleRequest = (
 ) => Promise<Sample>;
 
 export interface RunDeps {
-  detector: Detector;
+  detector?: Detector;
   signal: AbortSignal;
   sampleEndpoint: (result: TargetResult, index: number) => { baseUrl: string; apiKey: string };
   onUpdate: () => void | Promise<void>;
@@ -152,13 +154,7 @@ export function normalizeRunConfig(
     ...(one
       ? { account: one.account, ...(one.accountName ? { accountName: one.accountName } : {}) }
       : {}),
-    api: config.api,
-    effort: config.effort,
-    serviceTier: config.serviceTier,
-    strict: config.strict,
-    targetParallel: config.targetParallel,
-    sampleParallel: config.sampleParallel,
-    deadlineSeconds: config.deadlineSeconds,
+    ...readSettings(config),
   };
 }
 
@@ -169,10 +165,34 @@ export function createJob(
   accounts: Account[] = [],
 ): Job {
   const normalizedConfig = normalizeRunConfig(config, models, accounts);
-  const challenges = generateChallenges(3);
+  const composite = config.method === 'smart' || config.method === 'combo';
+  const probeMethod =
+    config.method &&
+    config.method !== 'fingerprint' &&
+    config.method !== 'smart' &&
+    config.method !== 'combo'
+      ? config.method
+      : undefined;
+  const challenges = composite
+    ? []
+    : probeMethod
+      ? [
+          {
+            id: probeMethod,
+            expected_count: 0,
+            prompt: normalizedConfig.question?.prompt ?? prompts[probeMethod],
+          },
+        ]
+      : generateChallenges(3);
   const results: TargetResult[] = normalizedConfig.targets.map((target, index) => {
     const model = models.find((candidate) => candidate.id === target.model)!;
+    const quota = accounts.find(
+      (a) => a.id === target.account && a.provider === model.provider,
+    )?.quota;
     return {
+      ...(quota ? { quota } : {}),
+      ...(composite ? { steps: [], strategy: config.method as 'smart' | 'combo' } : {}),
+      ...(probeMethod ? { probeMethod } : {}),
       id: `target-${index + 1}-${crypto.randomUUID()}`,
       target,
       api: chooseApi(config.api, model),
@@ -188,6 +208,7 @@ export function createJob(
     createdAt: new Date().toISOString(),
     state: 'queued',
     config: normalizedConfig,
+    ...(probeMethod || composite ? { questionVersion } : {}),
     challenges,
     results,
     bank: { builtAt, sdk: SDK_VERSION },
@@ -245,7 +266,10 @@ export async function runJob(job: Job, deps: RunDeps): Promise<void> {
             };
             result.samples[sampleIndex] = { ...result.samples[sampleIndex], state: 'waiting' };
             await update(deps);
-            const sample = await sampleFn(baseConfig, challenge, deps.signal);
+            const sample = result.probeMethod
+              ? await requestProbe(baseConfig, challenge.prompt, deps.signal)
+              : await sampleFn(baseConfig, challenge, deps.signal);
+            sample.first_byte_ms ??= result.samples[sampleIndex].first_byte_ms;
             result.samples[sampleIndex] = sample;
             if (deps.afterSample) await deps.afterSample(result, sampleIndex);
             await update(deps);
@@ -275,10 +299,19 @@ export async function runJob(job: Job, deps: RunDeps): Promise<void> {
           sample.state === 'complete' || (!job.config.strict && sample.state === 'truncated'),
       );
       const strictInvalid =
+        !result.probeMethod &&
         job.config.strict &&
         (result.samples.length !== 3 ||
           result.samples.some((sample) => sample.state !== 'complete'));
-      if (!aborted && !cancelled && !mismatch && !strictInvalid && scoreable.length > 0) {
+      if (
+        !result.probeMethod &&
+        !aborted &&
+        !cancelled &&
+        !mismatch &&
+        !strictInvalid &&
+        scoreable.length > 0
+      ) {
+        if (!deps.detector) throw new Error('Reference data unavailable');
         result.analysis = deps.detector.analyze(
           scoreable.map((sample) => ({ text: sample.text, expected_count: sample.expected_count })),
           { strict: job.config.strict },

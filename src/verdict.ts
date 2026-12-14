@@ -1,4 +1,7 @@
 import type { AccountVerdict, Job, ManualVerdict, TargetResult } from './types';
+import { failureForResult } from './failure';
+import { gradeReply } from './questions';
+import { probeOutcome } from './probes';
 
 export const MANUAL_VERDICTS = ['normal', 'degraded', 'pending'] as const satisfies ManualVerdict[];
 // These are conservative UI heuristics for the detector's closed-set probabilities.
@@ -11,11 +14,32 @@ const probability = (value: number | null | undefined): value is number =>
   typeof value === 'number' && value >= 0 && value <= 1;
 
 export function assessAccount(result: TargetResult): AccountVerdict | undefined {
-  if (!result.target.account || result.state === 'running' || result.state === 'queued') return;
+  if (
+    (!result.target.account && !result.probeMethod && !result.steps) ||
+    result.state === 'running' ||
+    result.state === 'queued'
+  )
+    return;
+  if (result.skip && !result.steps?.length) return { automatic: 'pending', reason: 'skipped' };
   if (result.provenance.some((item) => item.mismatch))
     return { automatic: 'failed', reason: 'route-mismatch' };
   if (result.state === 'cancelled') return { automatic: 'pending', reason: 'cancelled' };
-  if (result.state === 'failed') return { automatic: 'failed', reason: 'run-failed' };
+  if (result.state === 'failed')
+    return { automatic: 'failed', reason: 'run-failed', failure: failureForResult(result) };
+  if (result.probeMethod) {
+    const sample = result.samples[0];
+    if (sample?.state !== 'complete' || !sample.text.trim())
+      return { automatic: 'failed', reason: 'run-failed' };
+    return {
+      automatic: 'pending',
+      reason: 'probe',
+      probe: result.grade
+        ? result.grade.score === 100
+          ? 'passed'
+          : 'missed'
+        : probeOutcome(result.probeMethod, sample.text),
+    };
+  }
   const analysis = result.analysis;
   if (
     analysis?.decision !== 'scored' ||
@@ -50,5 +74,19 @@ export function assessAccount(result: TargetResult): AccountVerdict | undefined 
 }
 
 export function addAccountVerdicts(job: Job) {
-  for (const result of job.results) result.verdict ??= assessAccount(result);
+  for (const result of job.results) {
+    const v = result.verdict;
+    if (!v) {
+      if (
+        job.questionVersion &&
+        result.probeMethod &&
+        result.state === 'completed' &&
+        !result.provenance.some((p) => p.mismatch) &&
+        result.samples[0]?.state === 'complete'
+      )
+        result.grade = gradeReply(result.probeMethod, result.samples[0].text, job.config.question);
+      result.verdict = assessAccount(result);
+    } else if (v.automatic === 'failed' && v.reason === 'run-failed' && !v.failure)
+      v.failure = failureForResult(result);
+  }
 }

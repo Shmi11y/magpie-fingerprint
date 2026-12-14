@@ -12,7 +12,7 @@ for investigation, not proof of model identity.
 
 ![Fingerprint workspace (explicit demo data)](docs/preview.png)
 
-- Select up to 24 model/account pairs across providers, with the same three challenges per batch.
+- Select up to 24 model/account pairs across providers, with the same test method per batch.
 - Reuse Magpie authentication and native endpoint metadata; optionally pin an account.
 - Choose editable Codex CLI, Claude Code, OpenCode, Cline or Roo Code header presets,
   or enter per-batch headers in Advanced settings;
@@ -33,25 +33,43 @@ magpie plugin add github:Shmi11y/magpie-fingerprint
 
 Open **Fingerprint** in the sidebar, or choose **Fingerprint** from a provider's menu.
 
+## Test methods
+
+New manual runs and schedules default to **Smart check**. Existing schedules keep their method, with **Fingerprint** as the legacy default. Smart check starts with Ciallo. A style miss, unresolved prior issue or random audit (10% by default) adds two distinct questions shared across the round. Any score below 100 adds three fingerprint samples, for 1, 3 or 6 requests per pair. Two incorrect answers without a contradictory normal fingerprint can flag a suspected issue. Style and formatting alone cannot confirm it.
+
+**Custom mix** runs the chosen checks in order, up to 17 requests. Fingerprinting uses three requests. Each standalone prompt below uses a fresh session.
+
+- **Ciallo** (minimal estimated usage) sends only `ciallo`. A kaomoji passes the style check. A missing kaomoji is a weak signal worth checking with a fingerprint test.
+- **Car wash** (low) asks how to take a car to a wash 50 metres away.
+- **Instructions** (low) checks sorting, odd-number filtering, squaring and a one-line JSON response.
+- **Candy puzzle** (medium) checks the minimum guaranteed draw of 21 candies.
+- **Structured questions** cover ice, truth tellers, probability, code tracing, seating, a long ledger and scheduling. Field checks separate answers from format.
+- **Custom questions** support exact, substring, JSON and manual assessment. Only the prompt goes to the model. Local history and exports may contain answers. Saved questions use browser storage.
+- **Pelican SVG** and **animated SVG** (high) shows the image and source for manual inspection.
+
+Usage estimates depend on the model, reasoning effort, output and billing policy. These checks have separate history and alerts. They do not change fingerprint baselines. Failed requests and incomplete replies are excluded from answer checks.
+
+The overview compares results across batches in a round. Usage is based on reported tokens and same-window cached quota changes, which may include other activity. All runs count toward the local daily per-account budget for each provider. The tighter nonzero limit from the run and saved schedule applies. Cooldowns, exhausted quota and insufficient budgets skip checks. Clearing history preserves counters. Age-based history cleanup is disabled by default (0 days).
+
 ## Automatic tests
 
 Choose models and account exclusions in **Targets**, set intervals, limits and rechecks in **Schedule settings**, and toggle in-app alerts in **Notifications**. The saved schedule shows its status, coverage and next run.
 
 If you have a Codex account, **Automatic tests** selects Codex by default. Otherwise, choose a provider first. No models are selected on initial setup. Switching providers keeps selected models visible. Click × to remove a model.
 
-New schedules default to five hours (300 minutes). Existing intervals are preserved. Review the account and request counts, set an interval and click **Save and start first round**. Each account and model pair uses three requests. The service queues batches of up to 24 pairs and continues while the page is closed. An overdue monitor runs once on service restart.
+New schedules default to five hours (300 minutes). Existing intervals are preserved. Review the account and request counts, set an interval and click **Save and start first round**. The service queues batches of up to 24 pairs and continues while the page is closed. An overdue monitor runs once on service restart.
 
 Each round includes new cached accounts for configured providers. Select models for new providers. Pausing stops subsequent batches. Cancel the current batch separately. At 200 batches only the oldest automatic monitoring records rotate. If other history fills the available space, clear some manually.
 
 The monitor supports overnight windows in local time, up to 50% additional random delay and a daily cap. Equal times allow the entire day. Zero means unlimited. Each round counts once before dispatch, including Run now, failed or cancelled rounds, even across multiple batches. The count survives pauses, edits, history clearing and restarts. Manual tests are independent of these limits.
 
-Model selections, intervals and limits persist as a local draft until you save. You can exclude accounts from automatic tests and set a result lifetime in hours. Zero disables expiry. Optional rechecks are off by default. An automatic round can recheck newly suspected pairs and substantial baseline drops once after five minutes, within the daily cap and time window. An earlier regular run takes precedence.
+Model selections, intervals and limits persist as a local draft until you save. You can exclude accounts from automatic tests and set a result lifetime in hours. Zero disables expiry. Optional delayed fingerprint rechecks are off by default. An automatic round can recheck newly suspected pairs and substantial baseline drops once after five minutes, within the daily cap and time window. An earlier regular run takes precedence.
 
 In-app alerts report new failures, suspected degradation and recovery per account and model. The first monitored run also reports existing issues. Unread alerts persist with history. Repeated anomalies are indicators, not proof of a model change.
 
 ## Manual test
 
-**All accounts** is the default mode. Select a provider (Codex when available), a model and reasoning effort. Review the estimate and click **Test all accounts** to test every cached subscription account for that provider. Each account uses three requests. The service runs up to 24 accounts per batch and can continue after the page closes. Cancel the running batch to stop the rest. History records each batch separately.
+**All accounts** is the default mode. Select a provider (Codex when available), a model and reasoning effort. Review the estimate and click **Test all accounts** to test every cached subscription account for that provider. The service runs up to 24 accounts per batch and can continue after the page closes. Cancel the running batch to stop the rest. History records each batch separately.
 
 Choose **Schedule** to reuse the model, effort, API, service tier, strictness, parallelism and timeout. A manual run is optional. The default timeout can grow with batch size up to 900 seconds. Temporary headers are never saved. Set an interval in hours or minutes, defaulting to five hours. The first round runs after one interval within the permitted hours. Every round refreshes the account list.
 
@@ -132,10 +150,10 @@ and the explicit `--demo` fixture.
 
 ## Scope and limits
 
-The first release supports numeric fingerprinting. Each run retains its loaded
+Each fingerprint run retains its loaded
 reference snapshot and records its `builtAt` value. The remote reference data
 is not version-pinned or authenticated by a locally pinned hash; the fallback
-uses `@latest`. Runs use three shared challenges per batch, bounded work, and
+uses `@latest`. Fingerprint runs use three shared challenges per batch, bounded work, and
 cancellation. It records proposed, observed, and failed evidence separately;
 it does not prove provider identity, authenticate a model, or infer hidden
 tokenizers. `--demo` runs an isolated illustrative workflow without model calls.
