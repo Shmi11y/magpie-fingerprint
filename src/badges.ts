@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { failureCauses } from './failure';
 import type { Account, Badge, Job, TargetResult } from './types';
 
-const LEGACY_PREFIX = /^(?:限流降智|降智)(?: · |$)/u;
+const LEGACY_PREFIX = /^(?:🔴限流降智|🟠降智|限流降智|降智)(?: · |$)/u;
 
 export function stripLegacyLabel(name: string): string {
   return name.replace(LEGACY_PREFIX, '').trim();
@@ -67,7 +67,11 @@ export class Badges {
       const legacy = a.provider === 'codex' ? a.name.split(' · ')[0] : '';
       const badge =
         saved?.badge ??
-        (legacy === '降智' ? 'degraded' : legacy === '限流降智' ? 'limited' : undefined);
+        (legacy === '降智' || legacy === '🟠降智'
+          ? 'degraded'
+          : legacy === '限流降智' || legacy === '🔴限流降智'
+            ? 'limited'
+            : undefined);
       if (badge) a.badge = badge;
       else delete a.badge;
     }

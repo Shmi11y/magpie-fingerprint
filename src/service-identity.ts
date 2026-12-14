@@ -87,6 +87,7 @@ export function serviceIdentity(input: Options = {}) {
   const opt = options(input);
   const configuration = {
     gateway: opt.gateway,
+    syncAliases: opt.syncAliases,
     apiKey: opt.apiKey,
     dataDir: resolve(opt.dataDir),
     bankSource: opt.bankSource || null,

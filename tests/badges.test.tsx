@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { nextAlias, syncAliases } from '../src/aliases';
 import { Badges, markFor, stripLegacyLabel } from '../src/badges';
 import { RequestBudget } from '../src/budget';
 import { createJob, runJob } from '../src/detector';
@@ -442,4 +443,64 @@ test('page/status.js redirects local Magpie provider panel with uiOrigin, provid
   });
   expect(remoteDest).toBeUndefined();
   expect(remoteHint.textContent).toContain('local Magpie');
+});
+
+test('syncAliases writes colored-dot prefixes, upgrades legacy labels, preserves custom remarks and recovers cleanly', async () => {
+  let alias = '降智';
+  const command = async (key: string, value?: string) => {
+    expect(key).toBe(id);
+    if (value !== undefined) alias = value;
+    return alias;
+  };
+  const ok = await check(['wanted', 'wanted', 'wanted']);
+  const accCopy: Account[] = [{ id, name: '降智', provider: 'codex' }];
+  await syncAliases(ok, accCopy, [], command);
+  expect(alias).toBe('');
+  expect(ok.results[0].verdict?.aliasSync).toBe('ok');
+
+  alias = '工作 · A';
+  const deg = await check(['wanted', 'other', 'wanted']);
+  await syncAliases(deg, accCopy, [], command);
+  expect(alias).toBe('🟠降智 · 工作 · A');
+
+  const fail = await check(['', '', '']);
+  fail.results.push(ok.results[0]);
+  await syncAliases(fail, accCopy, [], command);
+  expect(alias).toBe('🔴限流降智 · 工作 · A');
+
+  await syncAliases(ok, accCopy, [], command);
+  expect(alias).toBe('工作 · A');
+
+  expect(nextAlias('降智', '降智')).toBe('🟠降智');
+  expect(nextAlias('🟠降智', '降智')).toBe('🟠降智');
+  expect(nextAlias('🟠降智', '恢复')).toBe('');
+  expect(nextAlias('🔴限流降智 · 主力', '恢复')).toBe('主力');
+  expect(nextAlias('降智研究', '恢复')).toBe('降智研究');
+
+  // Ambiguous, demo, cancelled, unpinned or empty-quota failure do not invoke CLI; CLI errors are isolated.
+  let calls = 0;
+  const brokenCmd = async () => {
+    calls++;
+    throw Error('no cli');
+  };
+  const r = deg.results[0];
+  await syncAliases(deg, [...accounts, ...accounts], [], brokenCmd);
+  await syncAliases({ ...deg, demo: true }, accounts, [], brokenCmd);
+  await syncAliases({ ...deg, state: 'cancelled' }, accounts, [], brokenCmd);
+  await syncAliases(
+    fail,
+    [{ ...accounts[0], quota: { state: 'empty', readAt: 0, validUntil: Date.now() + 60000 } }],
+    [],
+    brokenCmd,
+  );
+  await syncAliases(
+    { ...deg, results: [{ ...r, target: { model: model.id } }] },
+    accounts,
+    [],
+    brokenCmd,
+  );
+  expect(calls).toBe(0);
+  await syncAliases(deg, accounts, [], brokenCmd);
+  expect(calls).toBe(1);
+  expect(r.verdict?.aliasSync).toBe('error');
 });

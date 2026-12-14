@@ -1,7 +1,7 @@
 import type { Badge } from '../src/types';
 import type { Locale } from './locale';
 
-const LEGACY_PREFIX = /^(?:限流降智|降智)(?: · |$)/u;
+const LEGACY_PREFIX = /^(?:🔴限流降智|🟠降智|限流降智|降智)(?: · |$)/u;
 
 export function stripLegacyLabel(name: string): string {
   return name.replace(LEGACY_PREFIX, '').trim();

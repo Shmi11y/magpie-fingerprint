@@ -103,14 +103,13 @@ Overview is the default landing page. Select an account to replace the attention
 
 The account status and sampling views draw on [Magpie Fingerprint Lab](https://github.com/2010384626/Magpie-Fingerprint-Lab). Search by account or model, or select **Issues only**. Expand an account to switch models, edit a verdict or view trends for 24 hours, 7 days, 30 days or all history. Bar heights encode target probabilities and colors reflect verdicts including manual overrides. Click a bar to inspect the run. The hourly chart counts suspected degradation. Sample histograms use the largest number observed so far in each reply and do not affect scoring.
 
-## Account status badges
+## Account status badges & Codex labels
 
-The plugin tracks per-account detection status independently in local plugin storage, bound to each account's provider and identity rather than writing to Magpie account aliases. Reordering or switching accounts preserves status, and custom remarks stay untouched.
+The plugin stores per-account detection status locally (for the **Overview** view and the **Account status** panel above **Advanced** in provider settings) and syncs colored-dot labels to identifiable local Codex account aliases right next to the email. Custom remarks are preserved after the label and restored automatically upon recovery.
 
-- **Account status panel**: Appears above **Advanced** in Magpie's provider settings window and in the **Overview** list, with search and a **Flagged** filter.
-- **降智 / Degraded**: Flags any individual top candidate differing from the referenced target, or suspected degradation in a smart check.
-- **限流降智 / Limited**: Takes precedence for failed requests or fewer than three valid fingerprint samples, except confirmed quota exhaustion. Single quick checks do not require three samples.
-- **正常 / Normal (Recovery)**: Accounts flagged as degraded or limited run three fingerprint samples directly during smart rechecks. Three matching samples update the badge to **Normal**. Exhausted quota, skips, cancellations and demo runs preserve the previous status. Legacy `降智` / `限流降智` Codex aliases are read only as an initial fallback until a recorded result replaces them.
+- **🟠降智 (Degraded)**: Flags any individual top candidate differing from the referenced target, or suspected degradation in a smart check.
+- **🔴限流降智 (Limited)**: Takes precedence for failed requests or fewer than three valid fingerprint samples, except confirmed quota exhaustion. Single quick checks do not require three samples.
+- **Normal / Recovery**: Accounts flagged as degraded or limited (including legacy `降智` / `限流降智` remarks) run three fingerprint samples directly during smart rechecks. Three matching samples update the badge to **Normal** and clear the abnormal alias prefix while keeping custom remarks intact. Exhausted quota, skips, cancellations, demo and standalone CLI runs leave existing aliases unchanged.
 
 These screening badges do not prove throttling or degradation. History retains individual candidates, aggregate ranking and error details.
 

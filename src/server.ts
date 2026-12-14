@@ -8,6 +8,7 @@ import {
   type Detector,
 } from '../vendor/lmfpd-sdk/index.js';
 import { options, type Options } from './config';
+import { syncAliases } from './aliases';
 import { Badges, stripLegacyLabel } from './badges';
 import { Gateway, accountHeader } from './gateway';
 import { executeStrategy } from './strategy';
@@ -683,7 +684,16 @@ export async function startServer(input: Options = {}) {
       const nextState = controller.signal.aborted ? 'cancelled' : finalState;
       addAccountVerdicts(job);
       const prior = store.list().filter((j) => j.id !== job.id);
-      await badges.record({ ...job, state: nextState }, accounts);
+      const finishedJob = { ...job, state: nextState };
+      await badges.record(finishedJob, accounts);
+      if (
+        opt.syncAliases &&
+        !opt.demo &&
+        nextState !== 'cancelled' &&
+        /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(opt.gateway)
+      ) {
+        await syncAliases(finishedJob, accounts, prior);
+      }
       job.state = nextState;
       job.finishedAt = new Date().toISOString();
       job.changes = changesFor(job, prior);

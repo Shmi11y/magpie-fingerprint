@@ -1161,9 +1161,9 @@ export function AccountVerdicts({
         <p className="muted-line">
           {translate(
             locale,
-            '逐条对比指纹。任一有效样本首选型号与目标不符，标为降智。有效样本不足三条或请求失败，标为限流降智。无额度、取消、跳过保留原标记。三条全部匹配才恢复正常。不修改账号备注。标签为筛查提示，具体原因见详情。',
-            '逐條比對指紋。任一有效樣本首選型號與目標不符，標為降智。有效樣本不足三條或請求失敗，標為限流降智。無額度、取消、略過保留原標記。三條全部符合才恢復正常。不修改帳號備註。標籤供篩查，詳情保留原始原因。',
-            'One differing top candidate flags degradation. Fewer than three valid samples or request failure flags throttling and degradation. Exhausted quota, cancellations and skips preserve the last status. Three matches clear the flag. Account aliases are unchanged. See details for the actual cause.',
+            '逐条对比指纹。任一有效样本首选型号与目标不符，标为🟠降智。有效样本不足三条或请求失败，标为🔴限流降智。无额度、取消、跳过保留原标记。三条全部匹配才恢复正常并清除异常备注。仅同步本机 Codex 账号。标签为筛查提示，具体原因见详情。',
+            '逐條比對指紋。任一有效樣本首選型號與目標不符，標為🟠降智。有效樣本不足三條或請求失敗，標為🔴限流降智。無額度、取消、略過保留原標記。三條全部符合才恢復正常並清除異常備註。僅同步本機 Codex 帳號。標籤供篩查，詳情保留原始原因。',
+            'One differing top candidate flags 🟠降智. Fewer than three valid samples or request failure flags 🔴限流降智. Exhausted quota, cancellations and skips preserve the last status. Three matches recover to normal and clear abnormal aliases. Local Codex only. See details for the actual cause.',
           )}
         </p>
       </details>
