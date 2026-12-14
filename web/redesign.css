@@ -1028,63 +1028,327 @@
 }
 
 .about-workspace {
-  max-width: 760px;
+  max-width: 780px;
   margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.about-workspace .about-card,
-.about-workspace .reference-footer {
+.about-hero-card,
+.about-links-card {
+  border-radius: var(--m-radius-card);
+  border: 1px solid var(--line);
+  background: var(--card);
+  overflow: hidden;
+}
+
+.about-hero-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px 20px;
+}
+
+.about-brand-icon {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.about-brand-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.about-brand-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.about-brand-title h2 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg);
+  margin: 0;
+}
+
+.about-pkg {
+  font-size: 11.5px;
+  font-family: var(--code);
+  color: var(--muted);
+}
+
+.about-brand-meta p {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg-2);
+}
+
+.about-hero-badges {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.about-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.about-state-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.about-state-pill.ok {
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+  color: var(--green);
+}
+
+.about-state-pill.bad {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  color: var(--red);
+}
+
+.about-ver-pill {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--pill);
+  color: var(--fg);
+  font-family: var(--code);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.about-bank-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 11px 20px;
+  border-top: 1px solid var(--line-2);
+  background: var(--card-2);
+}
+
+.about-bank-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.about-bank-info > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.about-bank-count {
+  color: var(--fg-2);
+}
+
+.about-bank-count strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.about-bank-status {
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--pill);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.about-bank-status.ok {
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+  color: var(--green);
+}
+
+.about-bank-btn {
+  min-height: 28px;
+  padding: 4px 11px;
+  font-size: 12px;
+}
+
+.about-rules-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 680px) {
+  .about-rules-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .about-hero-top {
+    flex-wrap: wrap;
+  }
+}
+
+.about-rule-card {
+  padding: 13px 15px;
   border-radius: var(--m-radius-card);
   border: 1px solid var(--line);
   background: var(--card);
 }
 
-.about-workspace .reference-footer {
-  margin-top: 0;
-  padding: 13px 16px;
-  gap: 10px;
-  color: var(--fg-2);
+.about-rule-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
 }
 
-.about-workspace .reference-footer > svg {
+.about-rule-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.about-rule-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.about-rule-dot.warn {
+  background: var(--amber);
+}
+
+.about-rule-dot.ok {
+  background: var(--green);
+}
+
+.about-rule-dot.accent {
+  background: var(--accent);
+}
+
+.about-rule-card p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
   color: var(--muted);
 }
 
-.about-workspace .bank-tools {
+.about-section-label {
+  padding: 11px 18px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.about-links-card .about-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.about-links-card .about-link {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 10px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line-2);
+  font-size: 12px;
+  transition: background 0.12s var(--ease);
+}
+
+.about-links-card .about-link:hover {
+  background: color-mix(in srgb, var(--fg) 2.5%, transparent);
+}
+
+.about-links-card .about-github {
+  margin-top: 0;
+  color: var(--muted);
+}
+
+.about-link-title {
+  flex: none;
+  width: 104px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.about-links-card .about-url {
   flex: 1;
+  min-width: 0;
+  margin-top: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-family: var(--code);
+  color: var(--muted);
+}
+
+.about-links-card a.about-url {
+  color: var(--accent);
+}
+
+.about-links-card .about-copy {
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
 
-.about-workspace .bank-tools > span {
-  font-size: 12.5px;
-  color: var(--fg-2);
-}
-
-.about-workspace .bank-tools > span[role='status'] {
-  font-size: 12px;
+.about-links-card .about-copy .icon-button {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
   color: var(--muted);
 }
 
-.about-workspace .bank-download {
-  order: 2;
-  margin-left: auto;
-  min-height: 28px;
-  padding: 4px 11px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  background: var(--card-2);
-  color: var(--fg-2);
-  font-size: 12px;
-}
-
-.about-workspace .bank-download:hover:not(:disabled) {
+.about-links-card .about-copy .icon-button:hover {
   background: var(--pill);
   color: var(--fg);
-  border-color: var(--faint);
+}
+
+.about-links-card .about-copy-status {
+  font-size: 11px;
+  color: var(--green);
+}
+
+.about-credits-footer {
+  padding: 12px 18px;
+  border-top: 1px solid var(--line-2);
+  background: var(--card-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.about-credits-footer p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
 }
 
 /* ---------- Quick Progress Banner ---------- */

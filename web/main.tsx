@@ -974,88 +974,14 @@ function App() {
             onVerdict={changeVerdict}
           />
         ) : section === 'about' ? (
-          <div className="about-workspace">
-            <About t={t} version={boot?.version ?? buildVersion} />{' '}
-            <div className="reference-footer">
-              <Database size={16} aria-hidden="true" />
-              <div className="bank-tools">
-                {boot?.bank ? (
-                  <span title={boot.bank.builtAt}>
-                    {localize(t, '参考库', '參考庫', 'Reference bank')} ·{' '}
-                    {boot.bank.modelCount ?? '—'} {localize(t, '个模型', '個模型', 'models')}
-                  </span>
-                ) : (
-                  <span>
-                    {boot?.bankStatus.state === 'cached'
-                      ? localize(t, '参考库已缓存', '參考庫已快取', 'Reference data cached')
-                      : localize(t, '参考库未加载', '參考庫尚未載入', 'Reference data not loaded')}
-                  </span>
-                )}
-                {boot && !boot.demo && (
-                  <button
-                    className="ghost-button bank-download"
-                    type="button"
-                    onClick={() => void checkBank(true)}
-                    disabled={checkingBank || starting}
-                  >
-                    {checkingBank ? (
-                      <CircleNotch size={14} className="spin" />
-                    ) : (
-                      <ArrowClockwise size={14} />
-                    )}
-                    {boot.localBank
-                      ? checkingBank
-                        ? localize(t, '正在读取…', '正在讀取…', 'Loading…')
-                        : localize(t, '重新读取参考库', '重新讀取參考庫', 'Reload reference data')
-                      : checkingBank
-                        ? localize(t, '正在检查…', '正在檢查…', 'Checking…')
-                        : localize(t, '检查更新', '檢查更新', 'Check for updates')}
-                  </button>
-                )}
-                {!checkingBank && boot?.bankUpdate?.state === 'updated' && (
-                  <span role="status">
-                    {localize(t, '参考库已更新', '參考庫已更新', 'Reference data updated')}
-                  </span>
-                )}
-                {!checkingBank && boot?.bankUpdate?.state === 'current' && (
-                  <span role="status">
-                    {localize(t, '参考库已是最新', '參考庫已是最新', 'Reference data is current')}
-                  </span>
-                )}
-                {!checkingBank && boot?.bankUpdate?.state === 'failed' && (
-                  <span className="bank-error" role="status" title={boot.bankUpdate.error}>
-                    {localize(
-                      t,
-                      boot.bank
-                        ? '检查失败，继续使用当前参考库。'
-                        : '参考库检查或下载失败，请重试。',
-                      boot.bank
-                        ? '檢查失敗，繼續使用目前參考庫。'
-                        : '參考庫檢查或下載失敗，請重試。',
-                      boot.bank
-                        ? 'Update check failed. The current reference data remains active.'
-                        : 'Reference data check or download failed. Please retry.',
-                    )}
-                  </span>
-                )}
-                {boot?.bankError && (
-                  <span className="bank-error" role="alert">
-                    {boot.bankError}
-                  </span>
-                )}
-              </div>
-            </div>
-            {boot && !boot.demo && !boot.localBank && (
-              <p className="source-note">
-                {localize(
-                  t,
-                  '默认参考源：lm.ikale.io，备用 cdn.jsdmirror.com。打开插件后会自动检查更新，发现新版本会后台更新；来源站点会看到 IP，不接收凭证、提示词或模型回答。',
-                  '預設參考來源：lm.ikale.io，備用 cdn.jsdmirror.com。打開插件後會自動檢查更新，發現新版本會在背景更新；來源網站會看到 IP，不接收憑證、提示詞或模型回答。',
-                  'Default reference sources: lm.ikale.io, with cdn.jsdmirror.com as fallback. The plugin checks for updates when opened and updates the cache when a new snapshot is available; these hosts see your IP, but receive no credentials, prompts or replies.',
-                )}
-              </p>
-            )}
-          </div>
+          <About
+            t={t}
+            version={boot?.version ?? buildVersion}
+            boot={boot}
+            checkingBank={checkingBank}
+            starting={starting}
+            onCheckBank={() => void checkBank(true)}
+          />
         ) : section === 'accounts' ? (
           boot && (
             <>
@@ -2516,7 +2442,21 @@ function History({
   );
 }
 
-function About({ t, version }: { t: Text; version: string }) {
+function About({
+  t,
+  version,
+  boot,
+  checkingBank,
+  starting,
+  onCheckBank,
+}: {
+  t: Text;
+  version: string;
+  boot: Bootstrap | null;
+  checkingBank: boolean;
+  starting: boolean;
+  onCheckBank: () => void;
+}) {
   const [copied, setCopied] = useState('');
   const [copyFailed, setCopyFailed] = useState('');
   const links = [
@@ -2529,7 +2469,7 @@ function About({ t, version }: { t: Text; version: string }) {
       url: homepage.split('#')[0],
     },
     {
-      label: localize(t, '上游插件仓库', '上游外掛儲存庫', 'Upstream plugin repository'),
+      label: localize(t, '上游插件仓库', '上游外掛儲存庫', 'Upstream plugin'),
       url: 'https://github.com/KaranocaVe/magpie-fingerprint',
     },
     {
@@ -2571,80 +2511,220 @@ function About({ t, version }: { t: Text; version: string }) {
       }
     }
   };
+  const ready = !!boot?.gateway.reachable;
+  const rules = [
+    {
+      dot: 'warn',
+      title: localize(t, '异常自动标记', '異常自動標記', 'Automatic flags'),
+      desc: localize(
+        t,
+        '指纹不符或 Ciallo 无颜文字标为 🟠降智；不回复或采样失败标为 🔴限流降智（无额度除外）。',
+        '指紋不符或 Ciallo 無顏文字標為 🟠降智；不回覆或取樣失敗標為 🔴限流降智（無額度除外）。',
+        'Fingerprint mismatch or Ciallo without kaomoji flags 🟠降智; no reply or failure flags 🔴限流降智.',
+      ),
+    },
+    {
+      dot: 'ok',
+      title: localize(t, '复测自动恢复', '複測自動恢復', 'Auto recovery'),
+      desc: localize(
+        t,
+        '异常账号复测直奔 3 条指纹样本，全部匹配后自动恢复正常并清除异常前缀，保留手写备注。',
+        '異常帳號複測直奔 3 條指紋樣本，全部符合後自動恢復正常並清除異常前綴，保留手寫備註。',
+        'Flagged accounts run 3 fingerprint samples; 3/3 matches recover cleanly while preserving custom notes.',
+      ),
+    },
+    {
+      dot: 'accent',
+      title: localize(t, '账号自动排序', '帳號自動排序', 'Priority sorting'),
+      desc: localize(
+        t,
+        '检测完成后自动将未降智账号排在 Magpie 列表上方、降智与限流账号沉底，不改动勾选状态。',
+        '檢測完成後自動將未降智帳號排在 Magpie 清單上方、降智與限流帳號沉底，不改動勾選狀態。',
+        'Automatically places healthy Codex accounts above degraded and rate-limited ones in Magpie.',
+      ),
+    },
+  ];
   return (
-    <div className="about-page">
-      <header className="about-heading">
-        <h2>{localize(t, '指纹检测', '指紋檢測', 'Model Fingerprint Detector')}</h2>
-        <div className="about-version">
-          <span>{localize(t, '当前版本', '目前版本', 'Current version')}</span>
-          <code>{version}</code>
+    <div className="about-workspace">
+      <section className="about-hero-card">
+        <div className="about-hero-top">
+          <div className="about-brand-icon" aria-hidden="true">
+            <Fingerprint size={20} weight="duotone" />
+          </div>
+          <div className="about-brand-meta">
+            <div className="about-brand-title">
+              <h2>{localize(t, '指纹检测', '指紋檢測', 'Model Fingerprint Detector')}</h2>
+              <span className="about-pkg">magpie-model-fingerprint</span>
+            </div>
+            <p>
+              {localize(
+                t,
+                '通过模型指纹、Ciallo 快测与推理测试识别账号降智，并自动维护本机 Codex 备注与排序。',
+                '透過模型指紋、Ciallo 快測與推理測試識別帳號降智，並自動維護本機 Codex 備註與排序。',
+                'Detect account degradation via model fingerprints, Ciallo probes, and reasoning checks with automatic Codex sync.',
+              )}
+            </p>
+          </div>
+          <div className="about-hero-badges">
+            <span className={'about-state-pill ' + (ready ? 'ok' : 'bad')}>
+              <i />
+              {boot?.demo ? t.demo : ready ? t.ready : t.offline}
+            </span>
+            <code className="about-ver-pill">v{version}</code>
+          </div>
         </div>
-        <p>
-          {localize(
-            t,
-            '通过模型指纹和推理测试检测账号是否降智。',
-            '透過模型指紋和推理測試檢測帳號是否降智。',
-            'Check for account degradation with model fingerprints and reasoning tests.',
+        <div className="about-bank-strip">
+          <div className="about-bank-info">
+            <Database size={15} aria-hidden="true" />
+            {boot?.bank ? (
+              <span className="about-bank-count" title={boot.bank.builtAt}>
+                {localize(t, '参考库', '參考庫', 'Reference bank')} ·{' '}
+                <strong>{boot.bank.modelCount ?? '—'}</strong>{' '}
+                {localize(t, '个模型', '個模型', 'models')}
+              </span>
+            ) : (
+              <span className="about-bank-count">
+                {boot?.bankStatus.state === 'cached'
+                  ? localize(t, '参考库已缓存', '參考庫已快取', 'Reference data cached')
+                  : localize(t, '参考库未加载', '參考庫尚未載入', 'Reference data not loaded')}
+              </span>
+            )}
+            {!checkingBank && boot?.bankUpdate?.state === 'updated' && (
+              <span className="about-bank-status ok" role="status">
+                {localize(t, '参考库已更新', '參考庫已更新', 'Updated')}
+              </span>
+            )}
+            {!checkingBank && boot?.bankUpdate?.state === 'current' && (
+              <span className="about-bank-status" role="status">
+                {localize(t, '已是最新', '已是最新', 'Up to date')}
+              </span>
+            )}
+            {!checkingBank && boot?.bankUpdate?.state === 'failed' && (
+              <span className="bank-error" role="status" title={boot.bankUpdate.error}>
+                {localize(
+                  t,
+                  boot.bank ? '检查失败，沿用当前快照' : '下载失败，请重试',
+                  boot.bank ? '檢查失敗，沿用目前快照' : '下載失敗，請重試',
+                  boot.bank ? 'Check failed; using cached snapshot' : 'Download failed; retry',
+                )}
+              </span>
+            )}
+            {boot?.bankError && (
+              <span className="bank-error" role="alert">
+                {boot.bankError}
+              </span>
+            )}
+          </div>
+          {boot && !boot.demo && (
+            <button
+              className="secondary-button about-bank-btn"
+              type="button"
+              onClick={onCheckBank}
+              disabled={checkingBank || starting}
+            >
+              {checkingBank ? (
+                <CircleNotch size={13} className="spin" />
+              ) : (
+                <ArrowClockwise size={13} />
+              )}
+              {boot.localBank
+                ? checkingBank
+                  ? localize(t, '正在读取…', '正在讀取…', 'Loading…')
+                  : localize(t, '重新读取', '重新讀取', 'Reload')
+                : checkingBank
+                  ? localize(t, '检查中…', '檢查中…', 'Checking…')
+                  : localize(t, '检查更新', '檢查更新', 'Check updates')}
+            </button>
           )}
-        </p>
-      </header>
-      <ul className="about-links">
-        {links.map((link, index) => (
-          <li className="about-link" key={link.url}>
-            <GithubLogo className="about-github" size={20} aria-hidden="true" />
-            <div className="about-link-content">
-              <strong>{link.label}</strong>
+        </div>
+      </section>
+
+      <section className="about-rules-grid" aria-label={localize(t, '核心机制', '核心機制', 'Core rules')}>
+        {rules.map((item) => (
+          <div className="about-rule-card" key={item.title}>
+            <div className="about-rule-head">
+              <i className={'about-rule-dot ' + item.dot} aria-hidden="true" />
+              <strong>{item.title}</strong>
+            </div>
+            <p>{item.desc}</p>
+          </div>
+        ))}
+      </section>
+
+      <section className="about-links-card">
+        <div className="about-section-label">
+          {localize(t, '项目与致谢', '專案與致謝', 'Project & credits')}
+        </div>
+        <ul className="about-links">
+          {links.map((link, index) => (
+            <li className="about-link" key={link.url}>
+              <GithubLogo className="about-github" size={16} aria-hidden="true" />
+              <strong className="about-link-title">{link.label}</strong>
               {embedded ? (
-                <span className="about-url" id={`about-address-${index}`}>
-                  {link.url}
+                <span className="about-url" id={`about-address-${index}`} title={link.url}>
+                  {link.url.replace(/^https?:\/\//, '')}
                 </span>
               ) : (
                 <a className="about-url" href={link.url} target="_blank" rel="noopener noreferrer">
-                  {link.url}
-                  <ArrowSquareOut size={14} aria-hidden="true" />
+                  {link.url.replace(/^https?:\/\//, '')}
+                  <ArrowSquareOut size={13} aria-hidden="true" />
                 </a>
               )}
-              {embedded && copyFailed === link.url && (
-                <span className="about-copy-error" role="status">
-                  {localize(t, '请复制选中的地址', '請複製選取的網址', 'Copy the selected address')}
-                </span>
-              )}
-            </div>
-            {embedded && (
-              <div className="about-copy">
-                <button
-                  className="icon icon-button"
-                  onClick={() => void copy(link.url, index)}
-                  aria-label={localize(
-                    t,
-                    `复制${link.label}地址`,
-                    `複製${link.label}網址`,
-                    `Copy ${link.label} URL`,
+              {embedded && (
+                <div className="about-copy">
+                  {copied === link.url && (
+                    <span className="about-copy-status" role="status">
+                      {localize(t, '已复制', '已複製', 'Copied')}
+                    </span>
                   )}
-                  title={
-                    copied === link.url
-                      ? localize(t, '已复制', '已複製', 'Copied')
-                      : localize(t, '复制地址', '複製網址', 'Copy URL')
-                  }
-                >
-                  {copied === link.url ? <Check size={16} /> : <Clipboard size={16} />}
-                </button>
-                <span className="about-copy-status" role="status">
-                  {copied === link.url && localize(t, '已复制', '已複製', 'Copied')}
-                </span>
-              </div>
+                  {copyFailed === link.url && (
+                    <span className="about-copy-error" role="status">
+                      {localize(t, '请手动复制', '請手動複製', 'Copy manually')}
+                    </span>
+                  )}
+                  <button
+                    className="icon icon-button"
+                    onClick={() => void copy(link.url, index)}
+                    aria-label={localize(
+                      t,
+                      `复制${link.label}地址`,
+                      `複製${link.label}網址`,
+                      `Copy ${link.label} URL`,
+                    )}
+                    title={
+                      copied === link.url
+                        ? localize(t, '已复制', '已複製', 'Copied')
+                        : localize(t, '复制地址', '複製網址', 'Copy URL')
+                    }
+                  >
+                    {copied === link.url ? <Check size={14} /> : <Clipboard size={14} />}
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+        <footer className="about-credits-footer">
+          <p>
+            {localize(
+              t,
+              '感谢 KaranocaVe 开源原版 Magpie Fingerprint，以及 lm-detector 贡献者提供指纹检测引擎。',
+              '感謝 KaranocaVe 開源原版 Magpie Fingerprint，以及 lm-detector 貢獻者提供指紋檢測引擎。',
+              'Thanks to KaranocaVe for the original Magpie Fingerprint plugin and lm-detector contributors for the fingerprinting engine.',
             )}
-          </li>
-        ))}
-      </ul>
-      <p className="about-version">
-        {localize(
-          t,
-          '感谢 KaranocaVe 开源原版 Magpie Fingerprint 插件，也感谢 lm-detector 的贡献者提供指纹检测引擎。',
-          '感謝 KaranocaVe 開源原版 Magpie Fingerprint 外掛，也感謝 lm-detector 的貢獻者提供指紋檢測引擎。',
-          'Thank you to KaranocaVe for the original Magpie Fingerprint plugin and to the lm-detector contributors for the fingerprinting engine.',
-        )}
-      </p>
+          </p>
+          {boot && !boot.demo && !boot.localBank && (
+            <p>
+              {localize(
+                t,
+                '参考库默认源为 lm.ikale.io（备用 cdn.jsdmirror.com），打开插件时自动检查快照更新；仅暴露访问 IP，不上传凭证、提示词或模型回答。',
+                '參考庫預設來源為 lm.ikale.io（備用 cdn.jsdmirror.com），開啟外掛時自動檢查快照更新；僅暴露存取 IP，不上傳憑證、提示詞或模型回覆。',
+                'Reference snapshots update automatically from lm.ikale.io (fallback: cdn.jsdmirror.com). No credentials, prompts, or replies are ever sent.',
+              )}
+            </p>
+          )}
+        </footer>
+      </section>
     </div>
   );
 }
