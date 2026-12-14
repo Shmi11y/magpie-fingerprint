@@ -1296,9 +1296,9 @@ export function AccountVerdicts({
         <p className="muted-line">
           {translate(
             locale,
-            '逐条对比指纹。任一有效样本首选型号与目标不符，标为🟠降智；有效样本不足三条或请求失败，标为🔴限流降智。Ciallo 快测不回复判为请求限流并标为🔴限流降智，回复不含颜文字判为疑似降智并标为🟠降智。无额度、取消、跳过保留原标记。三条指纹全部匹配才恢复正常并清除异常备注。仅同步本机 Codex 账号。',
-            '逐條比對指紋。任一有效樣本首選型號與目標不符，標為🟠降智；有效樣本不足三條或請求失敗，標為🔴限流降智。Ciallo 快測不回覆判為請求限流並標為🔴限流降智，回覆不含顏文字判為疑似降智並標為🟠降智。無額度、取消、略過保留原標記。三條指紋全部符合才恢復正常並清除異常備註。僅同步本機 Codex 帳號。',
-            'One differing fingerprint flags 🟠降智; fewer than three valid samples or request failure flags 🔴限流降智. Ciallo quick checks flag no-reply as rate-limited (🔴限流降智) and replies without kaomoji as suspected degradation (🟠降智). Exhausted quota, cancellations and skips preserve the last status. Three fingerprint matches recover to normal and clear abnormal aliases. Local Codex only.',
+            '逐条对比指纹。任一有效样本首选型号与目标不符，标为🟠降智；有效样本不足三条或请求失败，标为🔴限流降智。Ciallo 快测不回复判为请求限流并标为🔴限流降智，回复不含颜文字判为疑似降智并标为🟠降智。无额度、取消、跳过保留原标记。三条指纹全部匹配才恢复正常并清除异常备注。仅同步本机 Codex 账号，并自动将未降智账号排在 Magpie 账号列表上方。',
+            '逐條比對指紋。任一有效樣本首選型號與目標不符，標為🟠降智；有效樣本不足三條或請求失敗，標為🔴限流降智。Ciallo 快測不回覆判為請求限流並標為🔴限流降智，回覆不含顏文字判為疑似降智並標為🟠降智。無額度、取消、略過保留原標記。三條指紋全部符合才恢復正常並清除異常備註。僅同步本機 Codex 帳號，並自動將未降智帳號排在 Magpie 帳號清單上方。',
+            'One differing fingerprint flags 🟠降智; fewer than three valid samples or request failure flags 🔴限流降智. Ciallo quick checks flag no-reply as rate-limited (🔴限流降智) and replies without kaomoji as suspected degradation (🟠降智). Exhausted quota, cancellations and skips preserve the last status. Three fingerprint matches recover to normal and clear abnormal aliases. Local Codex only; healthy accounts are automatically sorted above degraded ones in Magpie.',
           )}
         </p>
       </details>

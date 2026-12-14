@@ -8,7 +8,7 @@ import {
   type Detector,
 } from '../vendor/lmfpd-sdk/index.js';
 import { options, type Options } from './config';
-import { syncAliases } from './aliases';
+import { syncAliases, syncCodexOrder } from './aliases';
 import { Badges } from './badges';
 import { Gateway, accountHeader } from './gateway';
 import { executeStrategy } from './strategy';
@@ -693,6 +693,9 @@ export async function startServer(input: Options = {}) {
         /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(opt.gateway)
       ) {
         await syncAliases(finishedJob, accounts, prior);
+        if (finishedJob.results.some((r) => r.target.model.startsWith('codex/'))) {
+          await syncCodexOrder(accounts);
+        }
       }
       job.state = nextState;
       job.finishedAt = new Date().toISOString();

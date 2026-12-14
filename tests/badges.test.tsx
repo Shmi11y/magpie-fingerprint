@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { nextAlias, syncAliases } from '../src/aliases';
+import { nextAlias, sortCodexPool, syncAliases, syncCodexOrder } from '../src/aliases';
 import { Badges, markFor, stripLegacyLabel } from '../src/badges';
 import { RequestBudget } from '../src/budget';
 import { createJob, runJob } from '../src/detector';
@@ -429,4 +429,46 @@ test('Ciallo quick checks mark no-reply as rate-limited (🔴限流降智) and n
   const quotaFail = makeCiallo('', 'failed', 'HTTP 429: insufficient_quota');
   expect(quotaFail.results[0].verdict).toMatchObject({ automatic: 'failed', failure: 'quota' });
   expect(markFor(quotaFail.results[0])).toBeUndefined();
+});
+
+test('syncCodexOrder places non-degraded accounts first, degraded middle, limited last, preserving disabled accounts', async () => {
+  const entries = [
+    { user: 'lim@example.com · Team', on: true, alias: '🔴限流降智' },
+    { user: 'deg1@example.com · Team', on: true, alias: '🟠降智' },
+    { user: 'ok1@example.com · Team', on: true },
+    { user: 'off@example.com · Team', on: false },
+    { user: 'deg2@example.com · Team', on: true, alias: '降智 · 备用' },
+    { user: 'ok2@example.com · Team', on: true, alias: '主力' },
+  ];
+  const accs: Account[] = [
+    { id: 'ok1@example.com · Team', name: 'ok1', provider: 'codex', badge: 'normal' },
+    { id: 'deg1@example.com · Team', name: '🟠降智', provider: 'codex', badge: 'degraded' },
+    { id: 'lim@example.com · Team', name: '🔴限流降智', provider: 'codex', badge: 'limited' },
+  ];
+  let written: string[] | undefined;
+  const changed = await syncCodexOrder(
+    accs,
+    async () => entries,
+    async (users) => {
+      written = users;
+    },
+  );
+  expect(changed).toBe(true);
+  expect(written).toEqual([
+    'ok1@example.com · Team',
+    'ok2@example.com · Team',
+    'deg1@example.com · Team',
+    'deg2@example.com · Team',
+    'lim@example.com · Team',
+  ]);
+  // Already sorted list does not rewrite.
+  expect(
+    sortCodexPool(
+      written!.map((u) => entries.find((e) => e.user === u)!),
+      accs,
+    ),
+  ).toBeUndefined();
+  // Timed pause (offUntil) or comma in user ID skips safely.
+  expect(sortCodexPool([...entries, { user: 'paused@x.com', on: false, offUntil: '2026-12-20' }], accs)).toBeUndefined();
+  expect(sortCodexPool([{ user: 'bad,id', on: true }, { user: 'ok@x.com', on: true }], accs)).toBeUndefined();
 });

@@ -30,6 +30,82 @@ export async function cliAlias(id: string, value?: string) {
   return s.startsWith(id + ' has no name of its own') ? '' : s;
 }
 
+export type PoolEntry = {
+  user: string;
+  on?: boolean;
+  active?: boolean;
+  paused?: boolean;
+  offUntil?: string | null;
+  alias?: string;
+};
+
+export function orderRank(alias?: string, badge?: Account['badge']): number {
+  if (badge === 'limited') return 2;
+  if (badge === 'degraded') return 1;
+  if (badge === 'normal') return 0;
+  const tag = (alias ?? '').split(' · ')[0];
+  if (tag === '🔴限流降智' || tag === '限流降智') return 2;
+  if (tag === '🟠降智' || tag === '降智') return 1;
+  return 0;
+}
+
+export function sortCodexPool(entries: PoolEntry[], accounts: Account[]): string[] | undefined {
+  if (entries.some((e) => e.offUntil)) return;
+  const enabled = entries.filter((e) => (e.on && !e.paused) || (e.active && !e.paused));
+  if (enabled.length < 2) return;
+  if (enabled.some((e) => !e.user || e.user.includes(',') || /[\r\n\0]/.test(e.user))) return;
+  const badges = new Map(
+    accounts.filter((a) => a.provider === 'codex').map((a) => [a.id.toLowerCase(), a.badge]),
+  );
+  const sorted = enabled
+    .map((e, index) => ({
+      user: e.user,
+      rank: orderRank(e.alias, badges.get(e.user.toLowerCase())),
+      index,
+    }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((x) => x.user);
+  const current = enabled.map((e) => e.user);
+  if (sorted.every((u, i) => u === current[i])) return;
+  return sorted;
+}
+
+export async function cliPoolList(): Promise<PoolEntry[]> {
+  const exe = process.platform === 'win32' ? 'magpie.com' : 'magpie';
+  const { stdout } = await run(exe, ['accounts', 'codex', '--json'], {
+    timeout: 8000,
+    windowsHide: true,
+    encoding: 'utf8',
+  });
+  const parsed = JSON.parse(stdout);
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+export async function cliPoolOrder(users: string[]): Promise<void> {
+  const exe = process.platform === 'win32' ? 'magpie.com' : 'magpie';
+  await run(exe, ['provider', 'pool', 'codex', '--accounts', users.join(',')], {
+    timeout: 8000,
+    windowsHide: true,
+    encoding: 'utf8',
+  });
+}
+
+export async function syncCodexOrder(
+  accounts: Account[],
+  listPool = cliPoolList,
+  setOrder = cliPoolOrder,
+): Promise<boolean> {
+  try {
+    const entries = await listPool();
+    const next = sortCodexPool(entries, accounts);
+    if (!next) return false;
+    await setOrder(next);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function syncAliases(job: Job, accounts: Account[], prior: Job[], command = cliAlias) {
   if (job.demo || job.state === 'cancelled' || job.state === 'interrupted') return;
   const groups = new Map<string, AccountVerdict[]>();
