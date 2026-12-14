@@ -827,9 +827,8 @@ function App() {
           ))}
         </nav>
         <div className="page-status">
-          {section === 'accounts' && (
+          {section === 'accounts' && (monitorRunning || monitor?.nextRunAt != null) && (
             <button type="button" className="plan-link-inline" onClick={() => setSection('detect')}>
-              <i className={monitor?.nextRunAt != null ? 'active' : ''} />
               {monitorStatusLabel}
             </button>
           )}

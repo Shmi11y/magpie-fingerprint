@@ -83,14 +83,14 @@
 .page-status {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .plan-link-inline {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
+  gap: 5px;
+  padding: 3px 7px;
   border-radius: 6px;
   border: 0;
   background: transparent;
@@ -105,15 +105,48 @@
   color: var(--fg);
 }
 
-.plan-link-inline i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--faint);
+.page-status .lab-alerts summary {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-2);
+  transition: background 0.12s var(--ease), color 0.12s var(--ease);
 }
 
-.plan-link-inline i.active {
-  background: var(--green);
+.page-status .lab-alerts summary svg {
+  width: 15px;
+  height: 15px;
+}
+
+.page-status .lab-alerts summary:hover,
+.page-status .lab-alerts[open] summary {
+  background: var(--pill);
+  color: var(--fg);
+}
+
+.page-status .lab-alerts .unread-count {
+  inset: -1px -2px auto auto;
+  min-width: 14px;
+  padding: 0 3.5px;
+  font-size: 9.5px;
+  line-height: 14px;
+  box-shadow: 0 0 0 1.5px var(--bg);
+}
+
+.page-status .icon-button {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-2);
+}
+
+.page-status .icon-button:hover {
+  background: var(--pill);
+  color: var(--fg);
 }
 
 .service-dot {
