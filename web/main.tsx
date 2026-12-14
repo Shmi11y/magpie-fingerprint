@@ -772,7 +772,7 @@ function App() {
         <div className="lab-brand">
           <Fingerprint size={26} weight="duotone" />
           <div>
-            {localize(t, '模型指纹检测', '模型指紋檢測', 'Model Fingerprint Detector')}
+            {localize(t, '指纹检测', '指紋檢測', 'Model Fingerprint Detector')}
             <small>v{boot?.version ?? buildVersion}</small>
           </div>
         </div>
@@ -2601,7 +2601,7 @@ function About({ t, version }: { t: Text; version: string }) {
   return (
     <div className="about-page">
       <header className="about-heading">
-        <h2>{localize(t, '模型指纹检测', '模型指紋檢測', 'Model Fingerprint Detector')}</h2>
+        <h2>{localize(t, '指纹检测', '指紋檢測', 'Model Fingerprint Detector')}</h2>
         <div className="about-version">
           <span>{localize(t, '当前版本', '目前版本', 'Current version')}</span>
           <code>{version}</code>

@@ -1,4 +1,4 @@
-# Model Fingerprint Detector · 模型指纹检测
+# Model Fingerprint Detector · 指纹检测
 
 [简体中文](README.zh-CN.md) · [Magpie](https://github.com/yetone/magpie) · [lm-detector](https://github.com/Ikaleio/lm-detector)
 

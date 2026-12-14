@@ -1,4 +1,4 @@
-# 模型指纹检测
+# 指纹检测
 
 [English](README.md) · [Magpie](https://github.com/yetone/magpie) · [lm-detector](https://github.com/Ikaleio/lm-detector)
 
@@ -24,7 +24,7 @@
 magpie plugin add github:Shmi11y/magpie-model-fingerprint
 ```
 
-需要支持 `page.service` 的当前 Magpie 版本和 Bun 1.4.2+。启用后，从侧栏「模型指纹检测」或 provider 菜单「检测指纹」进入。
+需要支持 `page.service` 的当前 Magpie 版本和 Bun 1.4.2+。启用后，从侧栏「指纹检测」或 provider 菜单「检测指纹」进入。
 
 ## 检测方式
 
