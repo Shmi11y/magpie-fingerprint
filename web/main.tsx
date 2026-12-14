@@ -3,9 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { homepage, version as buildVersion } from '../package.json';
 import {
   Timer,
-  Users,
   Fingerprint,
-  Info,
   ArrowClockwise,
   ArrowSquareOut,
   CaretDown,
@@ -760,13 +758,21 @@ function App() {
     history: t.history,
     about: t.about,
   };
-  const icons = {
-    detect: Timer,
-    manual: Fingerprint,
-    accounts: Users,
-    history: ClockCounterClockwise,
-    about: Info,
-  };
+  const monitorStatusLabel = monitorRunning
+    ? t.running
+    : monitor?.nextRunAt != null
+      ? localize(t, '下次自动检测 ', '下次自動檢測 ', 'Next ') +
+        new Date(
+          Math.min(monitor.nextRunAt, monitor.recheck?.at ?? Infinity),
+        ).toLocaleString(t.locale, {
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : monitor
+        ? localize(t, '自动检测已暂停', '自動檢測已暫停', 'Paused')
+        : localize(t, '设置自动检测', '設定自動檢測', 'Set up monitoring');
   return (
     <div className={`app-shell ${embedded ? 'embedded' : 'standalone'}`}>
       <div className="page-tools">
@@ -802,28 +808,31 @@ function App() {
             }
           }}
         >
-          {sections.map((id) => {
-            const Icon = icons[id];
-            return (
-              <button
-                key={id}
-                className={`opt ${section === id ? 'on' : ''}`}
-                id={`tab-${id}`}
-                role="tab"
-                aria-selected={section === id}
-                aria-controls="fingerprint-panel"
-                tabIndex={section === id ? 0 : -1}
-                onClick={() => setSection(id)}
-              >
-                <Icon size={16} /> {titles[id]}
-                {id === 'history' && history.length > 0 && (
-                  <span className="tab-count">{history.length}</span>
-                )}
-              </button>
-            );
-          })}
+          {sections.map((id) => (
+            <button
+              key={id}
+              className={`opt ${section === id ? 'on' : ''}`}
+              id={`tab-${id}`}
+              role="tab"
+              aria-selected={section === id}
+              aria-controls="fingerprint-panel"
+              tabIndex={section === id ? 0 : -1}
+              onClick={() => setSection(id)}
+            >
+              {titles[id]}
+              {id === 'history' && history.length > 0 && (
+                <span className="tab-count">{history.length}</span>
+              )}
+            </button>
+          ))}
         </nav>
         <div className="page-status">
+          {section === 'accounts' && (
+            <button type="button" className="plan-link-inline" onClick={() => setSection('detect')}>
+              <i className={monitor?.nextRunAt != null ? 'active' : ''} />
+              {monitorStatusLabel}
+            </button>
+          )}
           <AlertCenter jobs={history} locale={t.locale} onRead={markRead} />
           {boot?.demo ? (
             <span className="badge">{t.demo}</span>
@@ -887,83 +896,18 @@ function App() {
         role="tabpanel"
         aria-labelledby={`tab-${section}`}
       >
-        {(section === 'detect' || section === 'manual' || section === 'accounts') && (
+        {(section === 'detect' || section === 'manual') && (
           <header className="lab-flex lab-heading compact-bar">
-            {section === 'accounts' ? (
-              <>
-                <button className="plan-link" onClick={() => setSection('detect')}>
-                  <i className={monitor?.nextRunAt != null ? 'active' : ''} />
-                  {monitorRunning
-                    ? t.running
-                    : monitor?.nextRunAt != null
-                      ? localize(t, '自动监测中', '自動監測中', 'Monitoring') +
-                        ' · ' +
-                        localize(t, '下次 ', '下次 ', 'Next ') +
-                        new Date(
-                          Math.min(monitor.nextRunAt, monitor.recheck?.at ?? Infinity),
-                        ).toLocaleString(t.locale, {
-                          month: '2-digit',
-                          day: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })
-                      : monitor
-                        ? localize(t, '自动检测已暂停', '自動檢測已暫停', 'Paused')
-                        : localize(t, '设置自动检测', '設定自動檢測', 'Set up monitoring')}{' '}
-                  ›
-                </button>
-                <div className="overview-tools">
-                  <button
-                    className="secondary-button"
-                    disabled={!history.length}
-                    aria-expanded={showComparison}
-                    onClick={() => setShowComparison(!showComparison)}
-                  >
-                    {localize(t, '对比结果', '比較結果', 'Compare')}
-                  </button>
-                  <button
-                    className="primary-button"
-                    disabled={!!readyPlan && quickBusy}
-                    title={
-                      readyPlan
-                        ? planModel?.name +
-                          ' · ' +
-                          methodLabel(readyPlan.settings.method, t.locale) +
-                          ' · ' +
-                          requestRange(readyPlan.settings, readyPlan.count) +
-                          ' ' +
-                          localize(t, '次请求', '次請求', 'requests')
-                        : undefined
-                    }
-                    onClick={() => {
-                      if (readyPlan) return void start(readyPlan);
-                      setScope('all');
-                      setSection('manual');
-                      if (overviewSource) setProvider(overviewSource);
-                      setManualModel(planModel?.id ?? '');
-                      if (monitor && overviewModels.length)
-                        setConfig({ ...defaultSettings, ...monitor.config });
-                    }}
-                  >
-                    {localize(t, '一键检测全部', '一鍵檢測全部', 'Test all')}
-                    {readyPlan ? ' · ' + readyPlan.count : ''}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <h1>{titles[section]}</h1>
-                <small>
-                  {boot?.bank?.modelCount != null
-                    ? localize(t, '参考库', '參考庫', 'Reference') +
-                      ' · ' +
-                      boot.bank.modelCount +
-                      ' ' +
-                      localize(t, '个模型', '個模型', 'models')
-                    : ''}
-                </small>
-              </>
-            )}
+            <h1>{titles[section]}</h1>
+            <small>
+              {boot?.bank?.modelCount != null
+                ? localize(t, '参考库', '參考庫', 'Reference') +
+                  ' · ' +
+                  boot.bank.modelCount +
+                  ' ' +
+                  localize(t, '个模型', '個模型', 'models')
+                : ''}
+            </small>
           </header>
         )}
 
@@ -1134,6 +1078,31 @@ function App() {
                 key={statusProvider}
                 busy={quickBusy}
                 onTest={quickTest}
+                onTestAll={() => {
+                  if (readyPlan) return void start(readyPlan);
+                  setScope('all');
+                  setSection('manual');
+                  if (overviewSource) setProvider(overviewSource);
+                  setManualModel(planModel?.id ?? '');
+                  if (monitor && overviewModels.length)
+                    setConfig({ ...defaultSettings, ...monitor.config });
+                }}
+                testAllCount={readyPlan?.count}
+                testAllDisabled={!!readyPlan && quickBusy}
+                testAllTitle={
+                  readyPlan
+                    ? planModel?.name +
+                      ' · ' +
+                      methodLabel(readyPlan.settings.method, t.locale) +
+                      ' · ' +
+                      requestRange(readyPlan.settings, readyPlan.count) +
+                      ' ' +
+                      localize(t, '次请求', '次請求', 'requests')
+                    : undefined
+                }
+                onToggleCompare={() => setShowComparison(!showComparison)}
+                compareActive={showComparison}
+                compareDisabled={!history.length}
                 initialMethod={monitor?.config.method ?? (monitor ? 'fingerprint' : 'smart')}
                 quickSettings={monitor?.config}
                 policy={monitor?.policy}

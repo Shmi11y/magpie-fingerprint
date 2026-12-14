@@ -2,7 +2,7 @@ import { StatusBadge, stripLegacyLabel } from './badge';
 import { seriesByAccount, Trend, score, statusOf } from './telemetry';
 import { accountHealth, performanceByResult, healthFlags, type HealthFlag } from '../src/health';
 import { HealthCells, HealthDetails, HealthRules, healthLabels } from './health';
-import { MagnifyingGlass, CaretDown, SquaresFour, ListBullets } from '@phosphor-icons/react';
+import { MagnifyingGlass, CaretDown } from '@phosphor-icons/react';
 import { useMemo, useState, useEffect, useRef } from 'react';
 import type { MonitorPolicy } from '../src/monitor-policy';
 import { accountKey } from '../src/account-monitor';
@@ -301,6 +301,13 @@ function AccountPanel({
 export function AccountVerdicts({
   busy,
   onTest,
+  onTestAll,
+  testAllCount,
+  testAllDisabled,
+  testAllTitle,
+  onToggleCompare,
+  compareActive,
+  compareDisabled,
   initialMethod,
   quickSettings,
   policy,
@@ -317,6 +324,13 @@ export function AccountVerdicts({
   provider: string;
   busy?: boolean;
   onTest?: (targets: Target[], method: TestMethod) => void;
+  onTestAll?: () => void;
+  testAllCount?: number;
+  testAllDisabled?: boolean;
+  testAllTitle?: string;
+  onToggleCompare?: () => void;
+  compareActive?: boolean;
+  compareDisabled?: boolean;
   initialMethod?: TestMethod;
   quickSettings?: RunSettings;
   policy?: MonitorPolicy;
@@ -580,7 +594,7 @@ export function AccountVerdicts({
       <div className="overview-kpis" role="group" aria-label={tr('状态总览', '狀態總覽', 'Status summary')}>
         <button
           type="button"
-          className="kpi-card"
+          className="kpi-card kpi-total"
           aria-pressed={!activeFilter && !onlyIssues}
           onClick={() => {
             setFilter(undefined);
@@ -614,7 +628,7 @@ export function AccountVerdicts({
             setFilter(undefined);
           }}
         >
-          <span className="kpi-label">{tr('疑似降智 / 异常', '疑似降智 / 異常', 'Suspected / issues')}</span>
+          <span className="kpi-label">{tr('疑似降智 / 限流', '疑似降智 / 限流', 'Suspected / issues')}</span>
           <span className="kpi-value">{issueCount}</span>
         </button>
         <button
@@ -631,6 +645,37 @@ export function AccountVerdicts({
         </button>
       </div>
       <div className="lab-filters">
+        <label>
+          <MagnifyingGlass size={14} />
+          <input
+            type="search"
+            placeholder={tr('搜索账号或模型', '搜尋帳號或模型', 'Search accounts or models')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+        <div
+          className="view-mode-switch"
+          role="group"
+          aria-label={tr('显示视图', '顯示檢視', 'Display mode')}
+        >
+          <button
+            type="button"
+            className={viewMode === 'cards' ? 'on' : ''}
+            aria-pressed={viewMode === 'cards'}
+            onClick={() => switchView('cards')}
+          >
+            {tr('卡片', '卡片', 'Cards')}
+          </button>
+          <button
+            type="button"
+            className={viewMode === 'list' ? 'on' : ''}
+            aria-pressed={viewMode === 'list'}
+            onClick={() => switchView('list')}
+          >
+            {tr('列表', '清單', 'List')}
+          </button>
+        </div>
         {picker}
         {choices.length > 1 && (
           <div className="comparison-filter">
@@ -655,55 +700,6 @@ export function AccountVerdicts({
             />
           </div>
         )}
-        <label>
-          <MagnifyingGlass size={15} />
-          <input
-            type="search"
-            placeholder={tr('搜索账号或模型', '搜尋帳號或模型', 'Search accounts or models')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        <div
-          className="view-mode-switch"
-          role="group"
-          aria-label={tr('显示视图', '顯示檢視', 'Display mode')}
-        >
-          <button
-            type="button"
-            className={viewMode === 'cards' ? 'on' : ''}
-            aria-pressed={viewMode === 'cards'}
-            onClick={() => switchView('cards')}
-          >
-            <SquaresFour size={14} aria-hidden="true" />
-            {tr('卡片', '卡片', 'Cards')}
-          </button>
-          <button
-            type="button"
-            className={viewMode === 'list' ? 'on' : ''}
-            aria-pressed={viewMode === 'list'}
-            onClick={() => switchView('list')}
-          >
-            <ListBullets size={14} aria-hidden="true" />
-            {tr('列表', '清單', 'List')}
-          </button>
-        </div>
-        <button
-          type="button"
-          className="secondary-button"
-          aria-pressed={onlyIssues}
-          onClick={() => {
-            setOnlyIssues(!onlyIssues);
-            setFilter(undefined);
-          }}
-        >
-          {tr('仅看异常', '僅看異常', 'Issues only')}
-        </button>
-        {visible.length !== members.length && (
-          <small>
-            {visible.length} / {members.length}
-          </small>
-        )}
         {onTest && (
           <MethodPicker
             compact
@@ -713,16 +709,41 @@ export function AccountVerdicts({
             onChange={setQuickChoice}
           />
         )}
-        {onTest && (
-          <button
-            type="button"
-            className="secondary-button retry-issues"
-            disabled={busy || !affected.size}
-            onClick={() => setConfirmBatch(signature)}
-          >
-            {tr('复测异常', '複測異常', 'Retest issues')} · {affected.size}
-          </button>
-        )}
+        <div className="toolbar-actions">
+          {onToggleCompare && (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={compareDisabled}
+              aria-expanded={compareActive}
+              onClick={onToggleCompare}
+            >
+              {tr('对比', '比較', 'Compare')}
+            </button>
+          )}
+          {onTest && (
+            <button
+              type="button"
+              className="secondary-button retry-issues"
+              disabled={busy || !affected.size}
+              onClick={() => setConfirmBatch(signature)}
+            >
+              {tr('复测异常', '複測異常', 'Retest issues')} · {affected.size}
+            </button>
+          )}
+          {onTestAll && (
+            <button
+              type="button"
+              className="primary-button"
+              disabled={testAllDisabled}
+              title={testAllTitle}
+              onClick={onTestAll}
+            >
+              {tr('一键检测全部', '一鍵檢測全部', 'Test all')}
+              {testAllCount ? ' · ' + testAllCount : ''}
+            </button>
+          )}
+        </div>
       </div>
       {onTest && retests.length > 0 && signature === confirmBatch && (
         <div className="lab-flex quick-progress">
@@ -919,7 +940,7 @@ export function AccountVerdicts({
                                   {tr('已排除', '已排除', 'Excluded')}
                                 </small>
                               )}
-                              {name}
+                              <span className="status-name-text">{name}</span>
                               {account.badge&&<StatusBadge badge={account.badge} locale={locale}/>}
                             </span>
                             <span className="status-model" title={primary}>

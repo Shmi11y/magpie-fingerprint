@@ -1,6 +1,6 @@
 {
   "name": "magpie-model-fingerprint",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Detect suspected account degradation in Magpie with model fingerprints, reasoning checks and Codex colored-dot account labels.",
   "type": "module",
   "license": "MIT",
