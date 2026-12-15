@@ -438,7 +438,7 @@
   }
 }
 
-@media (max-width: 780px) {
+@media (max-width: 520px) {
   .overview-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -449,7 +449,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 6px;
   padding: 0;
   margin-bottom: 10px;
   border-radius: 0;
@@ -458,11 +458,11 @@
 }
 
 .account-verdicts .lab-filters label {
-  flex: 1 1 130px;
-  min-width: 112px;
-  max-width: 195px;
+  flex: 1 1 104px;
+  min-width: 96px;
+  max-width: 190px;
   min-height: 30px;
-  padding: 3px 9px;
+  padding: 3px 8px;
   border-radius: 7px;
   background: var(--card);
   border: 1px solid var(--line);
@@ -470,22 +470,22 @@
 
 .account-verdicts .lab-filters .provider-picker {
   width: auto;
-  min-width: 118px;
-  max-width: 152px;
+  min-width: 108px;
+  max-width: 144px;
   flex-shrink: 0;
 }
 
 .account-verdicts .lab-filters .quick-method {
   width: auto;
-  min-width: 92px;
-  max-width: 120px;
+  min-width: 78px;
+  max-width: 112px;
   flex-shrink: 0;
 }
 
 .account-verdicts .lab-filters .quick-method .app-menu-trigger,
 .account-verdicts .lab-filters .provider-picker .app-menu-trigger {
   min-height: 30px;
-  padding: 3px 9px;
+  padding: 3px 8px;
   font-size: 12px;
 }
 
@@ -493,7 +493,7 @@
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -504,7 +504,7 @@
 .account-verdicts .lab-filters .secondary-button,
 .account-verdicts .lab-filters .primary-button {
   min-height: 30px;
-  padding: 4px 11px;
+  padding: 4px 9px;
   font-size: 12px;
   white-space: nowrap;
   flex-shrink: 0;
@@ -523,7 +523,7 @@
   display: inline-flex;
   align-items: center;
   height: 26px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 5px;
   font-size: 12px;
   white-space: nowrap;
