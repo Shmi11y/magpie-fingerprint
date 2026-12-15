@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { CaretDown } from '@phosphor-icons/react';
 
 export type AppMenuOption = { value: string; label: string; detail?: string };
 
@@ -196,7 +197,7 @@ export function AppMenu({
           {choices.find((option) => option.value === value)?.label ?? placeholder ?? value}
         </span>
         <span className="app-menu-chevron" aria-hidden="true">
-          ⌄
+          <CaretDown size={11} weight="bold" />
         </span>
       </button>
       {open &&

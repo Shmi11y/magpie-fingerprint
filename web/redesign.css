@@ -356,6 +356,20 @@ body {
   border-color: var(--faint);
 }
 
+.app-menu-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.14s var(--ease), color 0.14s var(--ease);
+}
+
+.app-menu-trigger[aria-expanded='true'] .app-menu-chevron {
+  transform: rotate(180deg);
+  color: var(--fg);
+}
+
 .app-menu-list {
   border-radius: 10px;
   border: 1px solid var(--line);
