@@ -25,6 +25,11 @@
 }
 
 /* ---------- Shell & Unified Top Navigation ---------- */
+body {
+  font-size: 12px;
+  line-height: 1.42;
+}
+
 .app-shell,
 .app-shell.embedded,
 .app-shell.standalone {
@@ -76,10 +81,10 @@
 }
 
 .app-shell .page-tools .segs .opt {
-  min-height: 26px;
-  padding: 0 11px;
+  min-height: 25px;
+  padding: 0 10px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   justify-content: center;
   text-align: center;
@@ -145,7 +150,7 @@
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 11px;
   cursor: pointer;
   transition: background 0.12s var(--ease), color 0.12s var(--ease);
 }
@@ -206,7 +211,7 @@
   padding: 2px 7px;
   border-radius: 99px;
   background: transparent;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--muted);
 }
 
@@ -238,7 +243,7 @@
 }
 
 .lab-heading h1 {
-  font-size: 16px;
+  font-size: 14.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -288,11 +293,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 31px;
-  padding: 5px 12px;
+  gap: 5px;
+  min-height: 29px;
+  padding: 4px 11px;
   border-radius: var(--m-radius-ctl);
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.14s var(--ease), border-color 0.14s var(--ease), filter 0.14s var(--ease);
@@ -337,12 +342,12 @@
 }
 
 .app-menu-trigger {
-  min-height: 32px;
+  min-height: 30px;
   border-radius: var(--m-radius-ctl);
   border: 1px solid var(--line);
   background: var(--card);
-  padding: 5px 10px;
-  font-size: 12.5px;
+  padding: 4px 9px;
+  font-size: 11.5px;
   transition: background 0.12s var(--ease), border-color 0.12s var(--ease);
 }
 
@@ -393,7 +398,7 @@
 }
 
 .kpi-label {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--muted);
   font-weight: 500;
 }
@@ -402,7 +407,7 @@
   display: flex;
   align-items: baseline;
   gap: 5px;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
   line-height: 1.15;
   letter-spacing: -0.02em;
@@ -410,7 +415,7 @@
 }
 
 .kpi-value small {
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-weight: 400;
   color: var(--muted);
 }
@@ -511,9 +516,13 @@
 
 .account-verdicts .lab-filters .quick-method .app-menu-trigger,
 .account-verdicts .lab-filters .provider-picker .app-menu-trigger {
-  min-height: 30px;
+  min-height: 28px;
   padding: 3px 8px;
-  font-size: 12px;
+  font-size: 11.5px;
+}
+
+.account-verdicts .lab-filters label input {
+  font-size: 11.5px;
 }
 
 .account-verdicts .toolbar-actions {
@@ -530,9 +539,9 @@
 
 .account-verdicts .lab-filters .secondary-button,
 .account-verdicts .lab-filters .primary-button {
-  min-height: 30px;
-  padding: 4px 9px;
-  font-size: 12px;
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 11.5px;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -591,10 +600,10 @@
 .view-mode-switch button {
   display: inline-flex;
   align-items: center;
-  height: 26px;
+  height: 24px;
   padding: 0 8px;
   border-radius: 5px;
-  font-size: 12px;
+  font-size: 11.5px;
   white-space: nowrap;
   color: var(--ctl-fg);
   cursor: pointer;
@@ -624,12 +633,12 @@
 }
 
 .account-verdicts .lab-stats button {
-  padding: 3px 8px;
+  padding: 3px 7px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10.5px;
   transition: background 0.12s var(--ease), color 0.12s var(--ease);
 }
 
@@ -803,7 +812,7 @@
   justify-content: space-between;
   flex-wrap: nowrap;
   gap: 8px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--fg);
   line-height: 1.3;
@@ -820,6 +829,9 @@
 .status-list.view-cards .status-name .fp-mark {
   margin-left: auto;
   flex-shrink: 0;
+  font-size: 10.5px;
+  line-height: 18px;
+  padding: 0 6px;
 }
 
 .status-list.view-cards .status-model {
@@ -827,7 +839,7 @@
   align-items: center;
   flex-wrap: nowrap;
   gap: 5px;
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--muted);
   min-width: 0;
 }
@@ -848,10 +860,16 @@
   padding: 0;
 }
 
+.status-list.view-cards .status-mark .verdict-badge {
+  font-size: 10.5px;
+  padding: 2px 6px;
+}
+
 .status-list.view-cards .status-mark .service-state {
   display: inline-flex;
   align-items: center;
   margin-top: 0;
+  font-size: 10.5px;
 }
 
 .status-list.view-cards .status-score,
@@ -865,7 +883,7 @@
   border: 0;
   border-radius: 0;
   background: transparent;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--fg-2);
   min-width: 0;
@@ -877,7 +895,7 @@
 .status-list.view-cards .status-score::before,
 .status-list.view-cards .health-cell::before {
   content: attr(data-label);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 400;
   color: var(--muted);
   white-space: nowrap;
@@ -943,13 +961,13 @@
   justify-self: stretch;
   padding: 8px 0 0 0;
   border-top: 1px solid var(--line-2);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--muted);
   white-space: nowrap;
 }
 
 .status-list.view-cards .status-actions .status-time {
-  padding-right: 54px;
+  padding-right: 50px;
 }
 
 .status-list.view-cards .status-row:not(button) .status-model {
@@ -970,14 +988,14 @@
   right: 12px;
   bottom: 9px;
   margin: 0;
-  min-height: 24px;
-  height: 24px;
-  padding: 0 9px;
+  min-height: 22px;
+  height: 22px;
+  padding: 0 8px;
   border-radius: 6px;
   border: 0;
   background: var(--pill);
   color: var(--fg-2);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.12s var(--ease), color 0.12s var(--ease);
@@ -1111,17 +1129,17 @@
 }
 
 .mode-card-head strong {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--fg);
 }
 
 .mode-card-req {
-  padding: 1px 7px;
+  padding: 1px 6px;
   border-radius: 5px;
   background: var(--pill);
   color: var(--ctl-fg);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -1132,7 +1150,7 @@
 }
 
 .mode-card-desc {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--muted);
   line-height: 1.45;
 }
@@ -1325,21 +1343,21 @@
 }
 
 .about-brand-title h2 {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--fg);
   margin: 0;
 }
 
 .about-pkg {
-  font-size: 11.5px;
+  font-size: 11px;
   font-family: var(--code);
   color: var(--muted);
 }
 
 .about-brand-meta p {
-  margin: 5px 0 0;
-  font-size: 12px;
+  margin: 4px 0 0;
+  font-size: 11.5px;
   line-height: 1.55;
   color: var(--fg-2);
 }
