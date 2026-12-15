@@ -1634,7 +1634,45 @@ body {
   color: var(--muted);
 }
 
-/* ---------- Quick Progress Banner ---------- */
+/* ---------- Quick Progress Banner & Compare Panel ---------- */
+.compare-panel {
+  border-radius: var(--m-radius-card);
+  border: 1px solid var(--line);
+  background: var(--card);
+  padding: 13px 16px;
+}
+
+.compare-panel select {
+  height: auto;
+  min-height: 30px;
+  padding: 5px 28px 5px 10px;
+  line-height: 1.4;
+  font-size: 11.5px;
+  border-radius: var(--m-radius-ctl);
+  border: 1px solid var(--line);
+  background-color: var(--card);
+  color: var(--fg);
+  margin-top: 10px;
+}
+
+.comparison-scroll pre {
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-2);
+  background: var(--card-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.config-panel label > input,
+.config-panel label > select {
+  height: auto;
+  min-height: 30px;
+  padding: 4px 9px;
+  line-height: 1.4;
+}
+
 .quick-progress {
   padding: 10px 14px;
   border-radius: var(--m-radius-card);
