@@ -34,6 +34,14 @@
   margin: 0 auto;
 }
 
+@media (max-width: 960px) {
+  .app-shell,
+  .app-shell.embedded,
+  .app-shell.standalone {
+    padding: 12px 16px 32px;
+  }
+}
+
 .app-shell .lab-brand {
   display: none;
 }
@@ -450,9 +458,9 @@
 }
 
 .account-verdicts .lab-filters label {
-  flex: 0 1 180px;
-  min-width: 130px;
-  max-width: 200px;
+  flex: 1 1 130px;
+  min-width: 112px;
+  max-width: 195px;
   min-height: 30px;
   padding: 3px 9px;
   border-radius: 7px;
@@ -462,15 +470,15 @@
 
 .account-verdicts .lab-filters .provider-picker {
   width: auto;
-  min-width: 124px;
-  max-width: 156px;
+  min-width: 118px;
+  max-width: 152px;
   flex-shrink: 0;
 }
 
 .account-verdicts .lab-filters .quick-method {
   width: auto;
-  min-width: 96px;
-  max-width: 124px;
+  min-width: 92px;
+  max-width: 120px;
   flex-shrink: 0;
 }
 
@@ -638,13 +646,13 @@
   overflow: visible;
 }
 
-@media (max-width: 859px) {
+@media (max-width: 739px) {
   .status-list.view-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 520px) {
   .status-list.view-cards {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -694,8 +702,11 @@
 
 .status-list.view-cards .status-row {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  align-items: center;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.78fr) minmax(0, 0.82fr) minmax(0, 1.35fr);
+  grid-template-rows: auto auto 1fr auto;
+  align-items: start;
+  flex: 1 0 auto;
+  height: 100%;
   row-gap: 9px;
   column-gap: 0;
   padding: 13px 14px 10px;
