@@ -101,6 +101,23 @@ export function HealthDetails({
         {tr('近期健康记录', '近期健康紀錄', 'Recent health')} ·{' '}
         {tr('7 天内最近 10 轮', '7 天內最近 10 輪', 'Last 10 runs in 7 days')}
       </strong>
+      {h.total > 0 && (
+        <div className="health-profile-bar">
+          <span>
+            {tr('7 天正常率', '7 天正常率', '7d healthy rate')}{' '}
+            <strong>{h.healthyRate != null ? `${h.healthyRate}%` : '—'}</strong>
+          </span>
+          <span>
+            {tr('正常', '正常', 'OK')} <strong>{h.healthyCount}</strong>
+          </span>
+          <span>
+            {tr('降智', '降智', 'Degraded')} <strong>{h.degradedCount}</strong>
+          </span>
+          <span>
+            {tr('失败', '失敗', 'Failed')} <strong>{h.failed}</strong>
+          </span>
+        </div>
+      )}
       <dl>
         <dt>{tr('当前额度缓存', '目前額度快取', 'Current cache')}</dt>
         <dd>{state(current)}</dd>
@@ -159,8 +176,36 @@ export function HealthDetails({
             <dd>
               {speed(perf.speed)} / {speed(perf.peer.speed)}
             </dd>
+            {(perf.reasoning != null || perf.peer.reasoning != null) && (
+              <>
+                <dt>{tr('思考深度（推理 Token）', '思考深度（推理 Token）', 'Reasoning tokens')}</dt>
+                <dd className={perf.thinReasoning ? 'frequent429' : ''}>
+                  {perf.reasoning != null ? Math.round(perf.reasoning) : '—'} /{' '}
+                  {perf.peer.reasoning != null ? Math.round(perf.peer.reasoning) : '—'}
+                  {perf.thinReasoning
+                    ? ' · ' + tr('思考偏浅', '思考偏淺', 'Shallow reasoning')
+                    : ''}
+                </dd>
+              </>
+            )}
           </dl>
         </>
+      )}
+      {(h.turnStateBytes != null || h.safetyBuffering) && (
+        <dl className="codex-header-diag">
+          {h.turnStateBytes != null && (
+            <>
+              <dt>x-codex-turn-state</dt>
+              <dd>{h.turnStateBytes} B</dd>
+            </>
+          )}
+          {h.safetyBuffering && (
+            <>
+              <dt>safety-buffering</dt>
+              <dd className="frequent429">{h.safetyBuffering}</dd>
+            </>
+          )}
+        </dl>
       )}
     </section>
   );

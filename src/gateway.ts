@@ -1,6 +1,39 @@
-import type { Account, Model, Provenance } from './types';
+import type { Account, Model, Provenance, QuotaMeter } from './types';
 import { boundedText } from './http';
 import { quotaSnapshot } from './quota';
+
+function shortWindowLabel(name: string): string | undefined {
+  const n = name.trim().toLowerCase();
+  if (/extra|bonus|overage/.test(n)) return;
+  if (/^5\s*(?:h|hr|hrs|hour|hours)$/.test(n) || n === '5 小时') return '5h';
+  if (/^7\s*(?:d|day|days)$/.test(n) || n === '7 天') return '7d';
+  if (/^1\s*(?:d|day)$/.test(n) || n === '24 hours') return '24h';
+  if (/month|30\s*d/.test(n)) return '30d';
+  return name.trim().slice(0, 10) || undefined;
+}
+
+function extractMeters(item: any): QuotaMeter[] {
+  if (!Array.isArray(item?.windows) || item.error) return [];
+  const meters: QuotaMeter[] = [];
+  for (const w of item.windows) {
+    if (!w || typeof w.name !== 'string') continue;
+    const label = shortWindowLabel(w.name);
+    if (!label) continue;
+    const rem =
+      typeof w.remaining === 'number' && Number.isFinite(w.remaining)
+        ? Math.max(0, Math.min(100, Math.round(w.remaining)))
+        : typeof w.used === 'number' && Number.isFinite(w.used)
+          ? Math.max(0, Math.min(100, Math.round(100 - w.used)))
+          : undefined;
+    if (rem === undefined) continue;
+    meters.push({
+      label,
+      remaining: rem,
+      ...(typeof w.resetsAt === 'string' && w.resetsAt ? { resetsAt: w.resetsAt } : {}),
+    });
+  }
+  return meters.slice(0, 2);
+}
 /**
  * X-Magpie-Account's value for an account. A header value is ASCII on the
  * wire and fetch refuses to send any other, so a name that isn't (北冥,
@@ -11,6 +44,7 @@ export function accountHeader(account: string) {
   return /^[\x20-\x7e]*$/.test(account) ? account : encodeURIComponent(account);
 }
 export class Gateway {
+  liveMeters: Record<string, QuotaMeter[]> = {};
   constructor(
     readonly url: string,
     private key = '',
@@ -84,6 +118,7 @@ export class Gateway {
     // kept=1 reads Magpie's cached report; opening this page must never probe
     // upstream accounts just to populate a selector.
     const accounts: Account[] = [];
+    const nextMeters: Record<string, QuotaMeter[]> = {};
     try {
       const quotas = await fetch(`${this.url}/v1/magpie/quotas?kept=1`, {
         headers: this.headers(),
@@ -102,10 +137,14 @@ export class Gateway {
             const existing = accounts.find(
               (a) => a.provider === item.provider && a.id === item.user,
             );
+            const meterKey = JSON.stringify([item.provider, item.user]);
             if (existing) {
               delete existing.quota;
+              delete nextMeters[meterKey];
             } else {
               const quota = quotaSnapshot(item);
+              const meters = extractMeters(item);
+              if (meters.length) nextMeters[meterKey] = meters;
               // name is the provider's (WorkBuddy); alias is the account's own
               accounts.push({
                 id: item.user,
@@ -121,6 +160,7 @@ export class Gateway {
     } catch {
       /* Account enumeration is optional and may be denied by a scoped key. */
     }
+    this.liveMeters = nextMeters;
     return accounts;
   }
   async route(provenance: Provenance) {

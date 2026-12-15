@@ -13,17 +13,24 @@ function median(values: number[], min = 2) {
 }
 function timing(r: TargetResult) {
   const first: number[] = [],
-    speed: number[] = [];
+    speed: number[] = [],
+    reasoning: number[] = [];
   r.samples.forEach((s, i) => {
     if (s?.state !== 'complete') return;
     if (s.first_byte_ms != null && s.first_byte_ms > 0) first.push(s.first_byte_ms);
     const rate = r.provenance[i]?.numbersPerSecond;
     if (rate && rate > 0 && Number.isFinite(rate)) speed.push(rate);
+    const think = r.provenance[i]?.usage?.reasoning;
+    if (typeof think === 'number' && Number.isFinite(think) && think >= 0) reasoning.push(think);
   });
-  return { first: median(first), speed: median(speed) };
+  return {
+    first: median(first),
+    speed: median(speed),
+    reasoning: median(reasoning, 1),
+  };
 }
 type Timing = ReturnType<typeof timing>;
-export type Performance = Timing & { peer: Timing; slow?: boolean };
+export type Performance = Timing & { peer: Timing; slow?: boolean; thinReasoning?: boolean };
 
 // Each other account contributes one median. Targeted retries are a biased sample.
 export function performanceByResult(jobs: Job[]) {
@@ -42,7 +49,10 @@ export function performanceByResult(jobs: Job[]) {
         verdict.automatic === 'failed'
       )
         continue;
-      metrics.set(result, { ...timing(result), peer: { first: undefined, speed: undefined } });
+      metrics.set(result, {
+        ...timing(result),
+        peer: { first: undefined, speed: undefined, reasoning: undefined },
+      });
       if (job.targeted) continue;
       const key = JSON.stringify([
         job.roundId ?? job.id,
@@ -69,8 +79,15 @@ export function performanceByResult(jobs: Job[]) {
         others.flatMap((o) => o.speed ?? []),
         3,
       );
+      m.peer.reasoning = median(
+        others.flatMap((o) => (o.reasoning != null ? [o.reasoning] : [])),
+        3,
+      );
       if (m.first && m.peer.first) m.slow = m.first >= Math.max(3000, 3 * m.peer.first);
       if (m.speed && m.peer.speed) m.slow = !!m.slow || m.speed <= m.peer.speed / 2;
+      if (m.peer.reasoning != null && m.peer.reasoning >= 120 && m.reasoning != null) {
+        m.thinReasoning = m.reasoning <= m.peer.reasoning * 0.2;
+      }
     }
   }
   return metrics;
@@ -99,6 +116,13 @@ function observation(p: Point) {
     http503,
     rate: causes.has('rate'),
     failed: r.state === 'failed',
+    healthy:
+      r.state === 'completed' &&
+      ((p.verdict.override?.status ?? p.verdict.automatic) === 'normal' ||
+        (!p.verdict.override && p.verdict.probe === 'passed')),
+    degraded:
+      (p.verdict.override?.status ?? p.verdict.automatic) === 'degraded' ||
+      (!p.verdict.override && p.verdict.probe === 'missed'),
     retest: !!p.job.targeted,
   };
 }
@@ -143,6 +167,11 @@ export function accountHealth(
   const last = points.find(
     (p) => p.job.demo === latest.job.demo && p.result.state === 'completed' && p.verdict.expected,
   );
+  const healthyCount = usable.filter((r) => r.healthy).length;
+  const degradedCount = usable.filter((r) => r.degraded).length;
+  const latestProv = latest.result.provenance.find(
+    (p) => p?.turnStateBytes != null || p?.safetyBuffering,
+  );
   return {
     flags,
     perf,
@@ -159,6 +188,11 @@ export function accountHealth(
     unverified: usable.filter((r) => r.raw429 && !r.available).length,
     unavailable: usable.filter((r) => r.http503).length,
     retests: recent.filter((r) => r.retest).length,
+    healthyCount,
+    degradedCount,
+    healthyRate: usable.length ? Math.round((healthyCount * 100) / usable.length) : undefined,
+    turnStateBytes: latestProv?.turnStateBytes,
+    safetyBuffering: latestProv?.safetyBuffering,
   };
 }
 export type Health = ReturnType<typeof accountHealth>;

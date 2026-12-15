@@ -8,7 +8,8 @@ import {
   type Detector,
 } from '../vendor/lmfpd-sdk/index.js';
 import { options, type Options } from './config';
-import { syncAliases, syncCodexOrder } from './aliases';
+import { syncAliases, syncCodexOrder, syncManualAlias } from './aliases';
+import { buildChangeNotification, sendWebhook } from './notify';
 import { Badges } from './badges';
 import { Gateway, accountHeader } from './gateway';
 import { executeStrategy } from './strategy';
@@ -349,6 +350,12 @@ export async function startServer(input: Options = {}) {
           provenance.retryAt = retryTime(upstream.headers.get('retry-after'));
         provenance.provider = upstream.headers.get('X-Magpie-Provider') || undefined;
         provenance.model = upstream.headers.get('X-Magpie-Model') || undefined;
+        const turnState = upstream.headers.get('x-codex-turn-state');
+        if (turnState) provenance.turnStateBytes = turnState.length;
+        const safetyBuf =
+          upstream.headers.get('x-codex-safety-buffering') ||
+          upstream.headers.get('safety-buffering');
+        if (safetyBuf) provenance.safetyBuffering = safetyBuf.slice(0, 64);
         provenance.mismatch = !!(
           (provenance.model && provenance.model !== result.target.model) ||
           (provenance.provider && provenance.provider !== result.target.model.split('/')[0])
@@ -694,7 +701,11 @@ export async function startServer(input: Options = {}) {
       ) {
         await syncAliases(finishedJob, accounts, prior);
         if (finishedJob.results.some((r) => r.target.model.startsWith('codex/'))) {
-          await syncCodexOrder(accounts);
+          const monPolicy = presets.get(ACCOUNT_MONITOR_ID)?.policy;
+          await syncCodexOrder(accounts, undefined, undefined, {
+            quarantine: monPolicy?.quarantine,
+            quarantineHours: monPolicy?.quarantineHours,
+          });
         }
       }
       job.state = nextState;
@@ -715,14 +726,18 @@ export async function startServer(input: Options = {}) {
             job.changes.push({ resultId: r.id, to: r.verdict?.failure ?? to });
         }
       }
+      const activePolicy = presets.get(ACCOUNT_MONITOR_ID)?.policy;
       if (
-        presets.get(ACCOUNT_MONITOR_ID)?.policy?.alerts !== false &&
+        activePolicy?.alerts !== false &&
         (job.changes.length ||
           (scheduled &&
             job.state === 'failed' &&
             !job.results.some((r) => issue(r.verdict?.automatic))))
       )
         job.alert = 'unread';
+      if (job.changes.length && activePolicy?.webhookUrl && !opt.demo) {
+        void sendWebhook(activePolicy.webhookUrl, buildChangeNotification(job));
+      }
       // Publish completion after releasing the run, and queue its final write
       // before a new batch or a history deletion can touch the store.
       active.delete(job.id);
@@ -1168,6 +1183,7 @@ export async function startServer(input: Options = {}) {
                 version: VERSION,
                 retentionDays,
                 monitorDraft: await local.draft(presets.get(ACCOUNT_MONITOR_ID)?.savedAt ?? 0),
+                liveMeters: opt.demo ? undefined : gateway.liveMeters,
                 demo: opt.demo,
                 ...cat,
                 jobs: store.list(),
@@ -1195,6 +1211,7 @@ export async function startServer(input: Options = {}) {
                 historyRevision,
                 requestsToday: budget.today(),
                 monitorRunning,
+                liveMeters: opt.demo ? undefined : gateway.liveMeters,
                 ...(!catalogError && models.length ? { catalog: { models, accounts } } : {}),
                 ...(url.searchParams.get('since') === String(historyRevision)
                   ? {}
@@ -1304,6 +1321,47 @@ export async function startServer(input: Options = {}) {
                 },
                 error ? 503 : 200,
               );
+            } else if (path === '/api/notify-test' && req.method === 'POST') {
+              const body = JSON.parse(await boundedText(req, 4096)) as { url?: string } | null;
+              const targetUrl = typeof body?.url === 'string' ? body.url.trim() : '';
+              const res = await sendWebhook(targetUrl, {
+                title: 'Magpie 指纹检测 · 测试推送',
+                body: '这是一条来自 Magpie Model Fingerprint 的状态推送测试消息。',
+              });
+              response = json(res, res.ok ? 200 : 400);
+            } else if (path === '/api/codex-sync' && req.method === 'POST') {
+              if (opt.demo) {
+                response = json({ ok: true, changed: false });
+              } else {
+                const monPolicy = presets.get(ACCOUNT_MONITOR_ID)?.policy;
+                const changed = await syncCodexOrder(accounts, undefined, undefined, {
+                  quarantine: monPolicy?.quarantine,
+                  quarantineHours: monPolicy?.quarantineHours,
+                });
+                response = json({ ok: true, changed });
+              }
+            } else if (path === '/api/monitor/exclude' && req.method === 'POST') {
+              if (monitorRunning)
+                throw new RequestError('Wait for the current round before editing.', 409);
+              const body = JSON.parse(await boundedText(req, 1024)) as {
+                key?: string;
+                excluded?: boolean;
+              } | null;
+              if (!body?.key || typeof body.excluded !== 'boolean')
+                throw new RequestError('Invalid exclude request.', 400);
+              const updated = await presets.update(ACCOUNT_MONITOR_ID, (current) => {
+                if (!current) throw new RequestError('Set up account monitoring first.', 404);
+                const prev = readPolicy(current.policy);
+                const set = new Set(prev.excluded ?? []);
+                if (body.excluded) set.add(body.key!);
+                else set.delete(body.key!);
+                return {
+                  ...current,
+                  savedAt: Math.max(Date.now(), (current.savedAt ?? 0) + 1),
+                  policy: { ...prev, excluded: [...set] },
+                };
+              });
+              response = json(updated ?? { ok: false }, updated ? 200 : 404);
             } else if (
               /^\/api\/jobs\/[\w-]+\/results\/[\w-]+\/verdict$/.test(path) &&
               req.method === 'POST'
@@ -1316,6 +1374,7 @@ export async function startServer(input: Options = {}) {
               const status = input?.status;
               if (status !== null && (!status || !MANUAL_VERDICTS.includes(status)))
                 throw new RequestError('Invalid account verdict.', 400);
+              let editedTarget: { model: string; account?: string } | undefined;
               const job = await store.update(jobId, (current) => {
                 if (!isTerminal(current) || active.has(current.id))
                   throw new RequestError(
@@ -1324,6 +1383,7 @@ export async function startServer(input: Options = {}) {
                   );
                 const result = current.results.find((target) => target.id === resultId);
                 if (!result?.verdict) throw new RequestError('Account verdict not found.', 404);
+                editedTarget = result.target;
                 const { override, ...automatic } = result.verdict;
                 // A manual normal label can override "recovering" even when this run matched.
                 const nextStatus = status;
@@ -1342,6 +1402,26 @@ export async function startServer(input: Options = {}) {
                 };
               });
               if (!job) throw new RequestError('Job not found', 404);
+              if (
+                editedTarget?.account &&
+                (status === 'normal' || status === 'degraded') &&
+                !opt.demo
+              ) {
+                const provider = editedTarget.model.split('/')[0];
+                await badges.setManual({ provider, id: editedTarget.account }, status, accounts);
+                if (
+                  opt.syncAliases &&
+                  provider === 'codex' &&
+                  /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(opt.gateway)
+                ) {
+                  await syncManualAlias(editedTarget.account, status, accounts);
+                  const monPolicy = presets.get(ACCOUNT_MONITOR_ID)?.policy;
+                  await syncCodexOrder(accounts, undefined, undefined, {
+                    quarantine: monPolicy?.quarantine,
+                    quarantineHours: monPolicy?.quarantineHours,
+                  });
+                }
+              }
               historyRevision++;
               response = json(job);
             } else {

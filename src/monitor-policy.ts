@@ -1,5 +1,7 @@
 import type { Preset } from './types';
 
+export type QuarantineMode = 'off' | 'limited' | 'abnormal';
+
 export interface MonitorPolicy {
   dailyLimit: number;
   jitter: number;
@@ -9,6 +11,9 @@ export interface MonitorPolicy {
   recheck?: boolean;
   maxAgeHours?: number;
   excluded?: string[];
+  quarantine?: QuarantineMode;
+  quarantineHours?: number;
+  webhookUrl?: string;
 }
 
 export const defaults: MonitorPolicy = {
@@ -20,16 +25,48 @@ export const defaults: MonitorPolicy = {
   recheck: false,
   maxAgeHours: 0,
   excluded: [],
+  quarantine: 'off',
+  quarantineHours: 6,
+  webhookUrl: '',
 };
+
+export function isValidWebhookUrl(raw: unknown): boolean {
+  if (raw === '' || raw === undefined) return true;
+  if (typeof raw !== 'string' || raw.length > 512) return false;
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol === 'https:') return Boolean(u.hostname);
+    if (u.protocol === 'http:') {
+      return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function readPolicy(input: unknown): MonitorPolicy {
   if (input === undefined) return { ...defaults };
   if (!input || typeof input !== 'object' || Array.isArray(input))
     throw new Error('Invalid schedule');
-  const { dailyLimit, jitter, start, end, alerts, recheck, maxAgeHours, excluded } = {
+  const {
+    dailyLimit,
+    jitter,
+    start,
+    end,
+    alerts,
+    recheck,
+    maxAgeHours,
+    excluded,
+    quarantine,
+    quarantineHours,
+    webhookUrl,
+  } = {
     ...defaults,
     ...input,
   };
   const clock = (s: unknown) => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+  const cleanWebhook = typeof webhookUrl === 'string' ? webhookUrl.trim() : '';
   if (
     !Number.isInteger(dailyLimit) ||
     dailyLimit < 0 ||
@@ -46,7 +83,12 @@ export function readPolicy(input: unknown): MonitorPolicy {
     maxAgeHours < 0 ||
     maxAgeHours > 8760 ||
     !Array.isArray(excluded) ||
-    excluded.some((key) => typeof key !== 'string')
+    excluded.some((key) => typeof key !== 'string') ||
+    !['off', 'limited', 'abnormal'].includes(quarantine as string) ||
+    !Number.isInteger(quarantineHours) ||
+    (quarantineHours as number) < 1 ||
+    (quarantineHours as number) > 168 ||
+    !isValidWebhookUrl(cleanWebhook)
   )
     throw new Error('Invalid monitoring limits or time window');
   return {
@@ -58,6 +100,9 @@ export function readPolicy(input: unknown): MonitorPolicy {
     recheck,
     maxAgeHours,
     excluded: [...new Set(excluded)],
+    quarantine: quarantine as QuarantineMode,
+    quarantineHours: quarantineHours as number,
+    webhookUrl: cleanWebhook,
   };
 }
 

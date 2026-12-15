@@ -1,5 +1,6 @@
 import { defaults, usedToday, permittedTime, type MonitorPolicy } from '../src/monitor-policy';
 import { useState } from 'react';
+import { AppMenu } from './AppMenu';
 import { commonEfforts, defaultSettings, readSettings } from '../src/run-settings';
 import { EffortField, SamplingOptions, intervalText } from './run-options';
 import { MethodPicker, methodLabel } from './method';
@@ -45,6 +46,7 @@ export function MonitorSettings({
   ready,
   locale,
   onAction,
+  onTestWebhook,
   requestsToday,
 }: {
   accounts: Account[];
@@ -54,6 +56,7 @@ export function MonitorSettings({
   ready: boolean;
   locale: Locale;
   onAction: (action: MonitorAction) => Promise<boolean>;
+  onTestWebhook?: (url: string) => Promise<{ ok: boolean; error?: string }>;
   requestsToday?: number;
   initialDraft?: MonitorDraft;
   onDraft?: (draft: MonitorDraft) => Promise<void>;
@@ -72,6 +75,8 @@ export function MonitorSettings({
   const next = monitor ? permittedTime(monitor, Date.now()) : 0;
   const outside = next > Date.now();
   const [busy, setBusy] = useState(false);
+  const [testingHook, setTestingHook] = useState(false);
+  const [hookStatus, setHookStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedProvider, setProvider] = useState('');
   const provider = resolveProvider(accounts, selectedProvider);
   const selected = (draft?.ids ?? monitor?.monitorModels ?? []).flatMap(
@@ -519,6 +524,56 @@ export function MonitorSettings({
                   )}
                 </label>
               )}
+              <div className="quarantine-row">
+                <div className="catalog-field">
+                  <span>{tr('Codex 异常自动隔离', 'Codex 異常自動隔離', 'Codex auto-quarantine')}</span>
+                  <AppMenu
+                    label={tr('Codex 异常自动隔离', 'Codex 異常自動隔離', 'Codex auto-quarantine')}
+                    value={policy.quarantine ?? 'off'}
+                    options={[
+                      { value: 'off', label: tr('关闭（仅排序置底）', '關閉（僅排序置底）', 'Off (sort only)') },
+                      {
+                        value: 'limited',
+                        label: tr('仅临时停用限流降智号', '僅暫時停用限流降智號', 'Pause rate-limited only'),
+                      },
+                      {
+                        value: 'abnormal',
+                        label: tr('临时停用降智与限流号', '暫時停用降智與限流號', 'Pause degraded & limited'),
+                      },
+                    ]}
+                    onChange={(v) =>
+                      setLimits({
+                        ...policy,
+                        quarantine: v as 'off' | 'limited' | 'abnormal',
+                      })
+                    }
+                  />
+                </div>
+                {(policy.quarantine ?? 'off') !== 'off' && (
+                  <label className="quarantine-hours">
+                    {tr('隔离时长（小时）', '隔離時長（小時）', 'Pause duration (hours)')}
+                    <input
+                      type="number"
+                      min={1}
+                      max={168}
+                      step={1}
+                      value={policy.quarantineHours ?? 6}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        if (Number.isInteger(n) && n >= 1 && n <= 168)
+                          setLimits({ ...policy, quarantineHours: n });
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+              <div className="lab-meta">
+                {tr(
+                  '开启自动隔离后，异常账号会通过 Magpie 临时停用并在到期或复测恢复正常后自动放回；始终至少保留 1 个可用账号。',
+                  '開啟自動隔離後，異常帳號會透過 Magpie 暫時停用並在到期或複測恢復正常後自動放回；始終至少保留 1 個可用帳號。',
+                  'Quarantined Codex accounts pause temporarily via Magpie and auto-resume upon recovery or expiry. Always keeps at least 1 active account.',
+                )}
+              </div>
             </details>
             <details className="monitor-advanced plan-group">
               <summary>
@@ -529,6 +584,7 @@ export function MonitorSettings({
                   {policy.alerts
                     ? tr('插件内提醒', '外掛內提醒', 'In-app alerts')
                     : tr('已关闭', '已關閉', 'Off')}
+                  {policy.webhookUrl ? ' · Webhook' : ''}
                 </span>
               </summary>
               <label className="policy-alert">
@@ -543,6 +599,68 @@ export function MonitorSettings({
                   'Show in-app alerts for new issues, failures and recoveries',
                 )}
               </label>
+              <div className="webhook-box">
+                <label className="catalog-field">
+                  <span>
+                    {tr(
+                      '外部推送地址（Bark / ntfy / 飞书 / 企微 / 钉钉 / Discord / 通用 Webhook）',
+                      '外部推送網址（Bark / ntfy / 飛書 / 企微 / 釘釘 / Discord / 通用 Webhook）',
+                      'External push URL (Bark / ntfy / Feishu / WeCom / DingTalk / Discord / Webhook)',
+                    )}
+                  </span>
+                  <div className="webhook-row">
+                    <input
+                      type="url"
+                      placeholder="https://api.day.app/<key> 或 https://ntfy.sh/<topic>"
+                      value={policy.webhookUrl ?? ''}
+                      onChange={(e) => {
+                        setHookStatus(null);
+                        setLimits({ ...policy, webhookUrl: e.target.value });
+                      }}
+                    />
+                    {onTestWebhook && (
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={testingHook || !(policy.webhookUrl ?? '').trim()}
+                        onClick={async () => {
+                          setTestingHook(true);
+                          setHookStatus(null);
+                          try {
+                            const res = await onTestWebhook((policy.webhookUrl ?? '').trim());
+                            setHookStatus({
+                              ok: res.ok,
+                              text: res.ok
+                                ? tr('测试推送已发送', '測試推送已發送', 'Test sent')
+                                : res.error || tr('推送失败', '推送失敗', 'Failed'),
+                            });
+                          } catch (e) {
+                            setHookStatus({ ok: false, text: String(e) });
+                          } finally {
+                            setTestingHook(false);
+                          }
+                        }}
+                      >
+                        {testingHook
+                          ? tr('发送中…', '發送中…', 'Sending…')
+                          : tr('测试推送', '測試推送', 'Test push')}
+                      </button>
+                    )}
+                  </div>
+                </label>
+                {hookStatus && (
+                  <small className={hookStatus.ok ? 'hook-ok' : 'bank-error'} role="status">
+                    {hookStatus.text}
+                  </small>
+                )}
+                <small className="lab-meta">
+                  {tr(
+                    '仅在账号状态变化时推送邮箱与状态变更，绝不发送凭证、提示词或模型回复。',
+                    '僅在帳號狀態變化時推送信箱與狀態變更，絕不發送憑證、提示詞或模型回覆。',
+                    'Sends only account name and status transitions; never sends credentials, prompts, or replies.',
+                  )}
+                </small>
+              </div>
             </details>
             <div className="monitor-submit">
               <span>

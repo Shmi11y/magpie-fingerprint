@@ -24,6 +24,11 @@ export interface QuotaSnapshot {
   readAt: number;
   validUntil: number;
 }
+export interface QuotaMeter {
+  label: string;
+  remaining: number;
+  resetsAt?: string;
+}
 export interface Target {
   model: string;
   /** The account the samples are pinned to: Magpie's own name for it (its user, an email or a login), which routing rests and matches it by. */
@@ -84,6 +89,8 @@ export interface Provenance {
   routeError?: string;
   mismatch?: boolean;
   streamNormalization?: 'chat-done-after-stop';
+  turnStateBytes?: number;
+  safetyBuffering?: string;
 }
 export type VerdictStatus = 'normal' | 'degraded' | 'pending' | 'failed';
 export const singles = [
@@ -240,6 +247,7 @@ export interface Bootstrap {
   requestsToday?: number;
   retentionDays?: number;
   monitorDraft?: MonitorDraft;
+  liveMeters?: Record<string, QuotaMeter[]>;
   version: string;
   demo: boolean;
   models: Model[];
@@ -257,6 +265,7 @@ export interface Bootstrap {
 }
 export type Updates = Pick<Bootstrap, 'presets' | 'historyRevision' | 'monitorRunning'> & {
   requestsToday?: number;
+  liveMeters?: Record<string, QuotaMeter[]>;
   jobs?: Job[];
   catalog?: Pick<Bootstrap, 'models' | 'accounts'>;
 };

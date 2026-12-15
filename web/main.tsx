@@ -358,6 +358,8 @@ function App() {
     setMonitorRunning(data.monitorRunning);
     if (data.requestsToday != null)
       setBoot((b) => b && { ...b, requestsToday: data.requestsToday });
+    if (data.liveMeters)
+      setBoot((b) => b && { ...b, liveMeters: data.liveMeters });
     const catalog = data.catalog;
     if (catalog)
       setBoot(
@@ -695,6 +697,7 @@ function App() {
           : current;
       setJob((current) => (current ? merge(current) : null));
       setHistory((current) => current.map(merge));
+      setScheduleRefresh((v) => v + 1);
     } catch (error) {
       setError(String(error));
     } finally {
@@ -940,6 +943,16 @@ function App() {
                 ready={boot.gateway.reachable}
                 locale={t.locale}
                 onAction={changeMonitor}
+                onTestWebhook={async (url) => {
+                  try {
+                    return await api<{ ok: boolean; error?: string }>('api/notify-test', {
+                      method: 'POST',
+                      body: JSON.stringify({ url }),
+                    });
+                  } catch (e) {
+                    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+                  }
+                }}
               />
               {section === 'detect' &&
                 job &&
@@ -1028,6 +1041,20 @@ function App() {
                 onToggleCompare={() => setShowComparison(!showComparison)}
                 compareActive={showComparison}
                 compareDisabled={!history.length}
+                liveMeters={boot.liveMeters}
+                onSyncCodexOrder={async () => {
+                  const res = await api<{ ok: boolean; changed: boolean }>('api/codex-sync', {
+                    method: 'POST',
+                  });
+                  return res.changed;
+                }}
+                onToggleExclude={async (key, excluded) => {
+                  const updated = await api<Preset>('api/monitor/exclude', {
+                    method: 'POST',
+                    body: JSON.stringify({ key, excluded }),
+                  });
+                  setMonitor(updated);
+                }}
                 initialMethod={monitor?.config.method ?? (monitor ? 'fingerprint' : 'smart')}
                 quickSettings={monitor?.config}
                 policy={monitor?.policy}

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { markFor as badgeMarkFor } from './badges';
+import type { QuarantineMode } from './monitor-policy';
 import type { Account, AccountVerdict, Job, TargetResult } from './types';
 
 const run = promisify(execFile);
@@ -49,25 +50,84 @@ export function orderRank(alias?: string, badge?: Account['badge']): number {
   return 0;
 }
 
-export function sortCodexPool(entries: PoolEntry[], accounts: Account[]): string[] | undefined {
-  if (entries.some((e) => e.offUntil)) return;
-  const enabled = entries.filter((e) => (e.on && !e.paused) || (e.active && !e.paused));
-  if (enabled.length < 2) return;
-  if (enabled.some((e) => !e.user || e.user.includes(',') || /[\r\n\0]/.test(e.user))) return;
+export type PoolOrderPlan = {
+  accounts: string[];
+  forHours?: number;
+};
+
+export function sortCodexPool(
+  entries: PoolEntry[],
+  accounts: Account[],
+  options?: { quarantine?: QuarantineMode; quarantineHours?: number },
+): string[] | undefined {
+  const plan = planCodexPool(entries, accounts, options);
+  return plan?.accounts;
+}
+
+export function planCodexPool(
+  entries: PoolEntry[],
+  accounts: Account[],
+  options?: { quarantine?: QuarantineMode; quarantineHours?: number },
+): PoolOrderPlan | undefined {
+  const mode = options?.quarantine ?? 'off';
+  const hours = options?.quarantineHours ?? 6;
+  if (mode === 'off' && entries.some((e) => e.offUntil)) return;
   const badges = new Map(
     accounts.filter((a) => a.provider === 'codex').map((a) => [a.id.toLowerCase(), a.badge]),
   );
-  const sorted = enabled
-    .map((e, index) => ({
-      user: e.user,
-      rank: orderRank(e.alias, badges.get(e.user.toLowerCase())),
-      index,
-    }))
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .map((x) => x.user);
+  const rankOf = (e: PoolEntry) => orderRank(e.alias, badges.get(e.user.toLowerCase()));
+  const enabled = entries.filter((e) => (e.on && !e.paused) || (e.active && !e.paused));
+  if (mode === 'off') {
+    if (enabled.length < 2) return;
+    if (enabled.some((e) => !e.user || e.user.includes(',') || /[\r\n\0]/.test(e.user))) return;
+    const sorted = enabled
+      .map((e, index) => ({ user: e.user, rank: rankOf(e), index }))
+      .sort((a, b) => a.rank - b.rank || a.index - b.index)
+      .map((x) => x.user);
+    const current = enabled.map((e) => e.user);
+    if (sorted.every((u, i) => u === current[i])) return;
+    return { accounts: sorted };
+  }
+  // Quarantine mode: consider currently enabled accounts plus any temporarily paused accounts
+  // that have recovered back to healthy (rank 0). Never quarantine the last healthy account.
+  const threshold = mode === 'limited' ? 2 : 1;
+  const candidates = entries.filter(
+    (e) =>
+      (e.on && !e.paused) ||
+      (e.active && !e.paused) ||
+      (Boolean(e.offUntil) && rankOf(e) === 0),
+  );
+  if (!candidates.length) return;
+  if (candidates.some((e) => !e.user || e.user.includes(',') || /[\r\n\0]/.test(e.user))) return;
+  const ranked = candidates
+    .map((e, index) => ({ user: e.user, rank: rankOf(e), index }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index);
+  const kept = ranked.filter((x) => x.rank < threshold).map((x) => x.user);
+  const quarantined = ranked.filter((x) => x.rank >= threshold).map((x) => x.user);
+  if (!kept.length) {
+    // Safety guard: never disable the last usable account; fall back to pure sorting.
+    const sortedAll = ranked.map((x) => x.user);
+    const current = enabled.map((e) => e.user);
+    if (sortedAll.length === current.length && sortedAll.every((u, i) => u === current[i])) return;
+    return { accounts: sortedAll };
+  }
   const current = enabled.map((e) => e.user);
-  if (sorted.every((u, i) => u === current[i])) return;
-  return sorted;
+  if (!quarantined.length && kept.length === current.length && kept.every((u, i) => u === current[i]))
+    return;
+  if (
+    quarantined.length > 0 &&
+    kept.length === current.length &&
+    kept.every((u, i) => u === current[i]) &&
+    quarantined.every((u) => {
+      const e = entries.find((item) => item.user === u);
+      return Boolean(e && !e.on && e.offUntil);
+    })
+  )
+    return;
+  return {
+    accounts: kept,
+    ...(quarantined.length > 0 ? { forHours: hours } : {}),
+  };
 }
 
 export async function cliPoolList(): Promise<PoolEntry[]> {
@@ -81,9 +141,11 @@ export async function cliPoolList(): Promise<PoolEntry[]> {
   return Array.isArray(parsed) ? parsed : [];
 }
 
-export async function cliPoolOrder(users: string[]): Promise<void> {
+export async function cliPoolOrder(users: string[], forHours?: number): Promise<void> {
   const exe = process.platform === 'win32' ? 'magpie.com' : 'magpie';
-  await run(exe, ['provider', 'pool', 'codex', '--accounts', users.join(',')], {
+  const args = ['provider', 'pool', 'codex', '--accounts', users.join(',')];
+  if (forHours && forHours > 0) args.push('--for', `${forHours}h`);
+  await run(exe, args, {
     timeout: 8000,
     windowsHide: true,
     encoding: 'utf8',
@@ -94,15 +156,50 @@ export async function syncCodexOrder(
   accounts: Account[],
   listPool = cliPoolList,
   setOrder = cliPoolOrder,
+  options?: { quarantine?: QuarantineMode; quarantineHours?: number },
 ): Promise<boolean> {
   try {
     const entries = await listPool();
-    const next = sortCodexPool(entries, accounts);
-    if (!next) return false;
-    await setOrder(next);
+    const plan = planCodexPool(entries, accounts, options);
+    if (!plan) return false;
+    await setOrder(plan.accounts, plan.forHours);
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function syncManualAlias(
+  id: string,
+  status: 'normal' | 'degraded',
+  accounts: Account[],
+  command = cliAlias,
+): Promise<'ok' | 'ambiguous' | 'error'> {
+  const email = id.split(' · ')[0].toLowerCase();
+  const matches = accounts.filter(
+    (a) => a.provider === 'codex' && a.id.split(' · ')[0].toLowerCase() === email,
+  );
+  if (
+    !/^[^\s@-][^\s@]*@[^\s@]+$/.test(email) ||
+    /[\r\n\0]/.test(id) ||
+    matches.length !== 1 ||
+    matches[0].id !== id
+  )
+    return 'ambiguous';
+  const mark: Mark = status === 'normal' ? '恢复' : '降智';
+  try {
+    const current = await command(id);
+    if (/[\r\n\0]/.test(current) || current.startsWith('-') || current.length > 256)
+      throw Error();
+    const next = nextAlias(current, mark);
+    if (next !== current) {
+      await command(id, next);
+      if ((await command(id)) !== next) throw Error();
+    }
+    matches[0].name = next || id;
+    return 'ok';
+  } catch {
+    return 'error';
   }
 }
 

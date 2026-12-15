@@ -110,6 +110,31 @@ export class Badges {
     await this.writing;
   }
 
+  async setManual(
+    account: Pick<Account, 'provider' | 'id'>,
+    badge: Badge,
+    accounts: Account[],
+  ) {
+    const found = accounts.filter(
+      (a) => a.provider === account.provider && a.id === account.id,
+    );
+    if (found.length !== 1) return;
+    this.data.set(key(found[0]), { badge });
+    this.decorate(accounts);
+    if (this.error) return;
+    this.writing = this.writing
+      .then(async () => {
+        await mkdir(dirname(this.path), { recursive: true });
+        const tmp = this.path + '.tmp';
+        await writeFile(tmp, JSON.stringify([...this.data]), { mode: 0o600 });
+        await rename(tmp, this.path);
+      })
+      .catch(() => {
+        this.error = true;
+      });
+    await this.writing;
+  }
+
   flush() {
     return this.writing;
   }

@@ -26,6 +26,7 @@ import type {
   Model,
   Job,
   ManualVerdict,
+  QuotaMeter,
   TargetResult,
   Target,
   VerdictStatus,
@@ -318,6 +319,9 @@ export function AccountVerdicts({
   onToggleCompare,
   compareActive,
   compareDisabled,
+  liveMeters,
+  onToggleExclude,
+  onSyncCodexOrder,
   initialMethod,
   quickSettings,
   policy,
@@ -341,6 +345,9 @@ export function AccountVerdicts({
   onToggleCompare?: () => void;
   compareActive?: boolean;
   compareDisabled?: boolean;
+  liveMeters?: Record<string, QuotaMeter[]>;
+  onToggleExclude?: (key: string, excluded: boolean) => Promise<void>;
+  onSyncCodexOrder?: () => Promise<boolean>;
   initialMethod?: TestMethod;
   quickSettings?: RunSettings;
   policy?: MonitorPolicy;
@@ -423,10 +430,26 @@ export function AccountVerdicts({
       return 'cards';
     }
   });
+  const [sortBy, setSortBy] = useState<'issues' | 'healthy' | 'quota'>(() => {
+    try {
+      const v = typeof localStorage !== 'undefined' ? localStorage.getItem('fp-overview-sort') : null;
+      return v === 'healthy' || v === 'quota' ? v : 'issues';
+    } catch {
+      return 'issues';
+    }
+  });
+  const [syncState, setSyncState] = useState<'idle' | 'busy' | 'done'>('idle');
+  const [excludingKey, setExcludingKey] = useState('');
   const switchView = (mode: 'cards' | 'list') => {
     setViewMode(mode);
     try {
       if (typeof localStorage !== 'undefined') localStorage.setItem('fp-overview-view', mode);
+    } catch {}
+  };
+  const switchSort = (next: 'issues' | 'healthy' | 'quota') => {
+    setSortBy(next);
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('fp-overview-sort', next);
     } catch {}
   };
   const monitored = monitoredModels.filter((id) => id.split('/')[0] === provider);
@@ -506,11 +529,38 @@ export function AccountVerdicts({
         recovered: recovered.has(primary),
       };
     })
-    .sort(
-      (a, b) =>
+    .sort((a, b) => {
+      if (sortBy === 'healthy') {
+        const rank = (r: { account: Account; status: string }) => {
+          if (r.account.badge === 'limited') return 2;
+          if (r.account.badge === 'degraded' || ['degraded', 'high', 'missed'].includes(r.status))
+            return 1;
+          if (['failed', 'rate', 'limited', 'timeout', 'overload'].includes(r.status)) return 2;
+          return 0;
+        };
+        return (
+          rank(a) - rank(b) ||
+          displayOrder.indexOf(a.status) - displayOrder.indexOf(b.status)
+        );
+      }
+      if (sortBy === 'quota') {
+        const scoreQuota = (k: string) => {
+          const m = liveMeters?.[k];
+          if (!m?.length) return -1;
+          const seven = m.find((x) => x.label === '7d') ?? m[m.length - 1];
+          const five = m.find((x) => x.label === '5h') ?? m[0];
+          return seven.remaining * 1000 + five.remaining;
+        };
+        return (
+          scoreQuota(b.key) - scoreQuota(a.key) ||
+          displayOrder.indexOf(a.status) - displayOrder.indexOf(b.status)
+        );
+      }
+      return (
         Number(b.flags.includes('frequent429')) - Number(a.flags.includes('frequent429')) ||
-        displayOrder.indexOf(a.status) - displayOrder.indexOf(b.status),
-    );
+        displayOrder.indexOf(a.status) - displayOrder.indexOf(b.status)
+      );
+    });
   const matches = (row: (typeof rows)[number], value: typeof filter) =>
     value === 'emptyNow'
       ? row.quotaNow === 'empty'
@@ -831,11 +881,55 @@ export function AccountVerdicts({
             </button>
           );
         })}
-        {visible.length !== members.length && (
-          <span className="filter-ratio">
-            {visible.length} / {members.length}
-          </span>
-        )}
+        <div className="overview-sub-tools">
+          {visible.length !== members.length && (
+            <span className="filter-ratio">
+              {visible.length} / {members.length}
+            </span>
+          )}
+          <button
+            type="button"
+            className="sub-tool-btn"
+            title={tr('切换卡片排序方式', '切換卡片排序方式', 'Change card sort order')}
+            onClick={() =>
+              switchSort(sortBy === 'issues' ? 'healthy' : sortBy === 'healthy' ? 'quota' : 'issues')
+            }
+          >
+            {sortBy === 'issues'
+              ? tr('排序：异常优先', '排序：異常優先', 'Sort: Issues')
+              : sortBy === 'healthy'
+                ? tr('排序：正常优先', '排序：正常優先', 'Sort: Healthy')
+                : tr('排序：额度优先', '排序：額度優先', 'Sort: Quota')}
+          </button>
+          {provider === 'codex' && onSyncCodexOrder && (
+            <button
+              type="button"
+              className="sub-tool-btn"
+              disabled={syncState === 'busy'}
+              title={tr(
+                '立刻按健康状态重排 Magpie ChatGPT 账号列表',
+                '立刻按健康狀態重排 Magpie ChatGPT 帳號清單',
+                'Sync Magpie ChatGPT account order now',
+              )}
+              onClick={async () => {
+                setSyncState('busy');
+                try {
+                  await onSyncCodexOrder();
+                  setSyncState('done');
+                  setTimeout(() => setSyncState('idle'), 2000);
+                } catch {
+                  setSyncState('idle');
+                }
+              }}
+            >
+              {syncState === 'busy'
+                ? tr('同步中…', '同步中…', 'Syncing…')
+                : syncState === 'done'
+                  ? tr('已同步排序', '已同步排序', 'Synced')
+                  : tr('同步 Magpie 排序', '同步 Magpie 排序', 'Sync order')}
+            </button>
+          )}
+        </div>
       </div>
       <div className={'overview-content' + (currentRow ? ' has-detail' : '')}>
         <div className="overview-table">
@@ -969,6 +1063,38 @@ export function AccountVerdicts({
                               </span>
                               {models.length > 1 && <small>+{models.length - 1}</small>}
                             </span>
+                            {liveMeters?.[key]?.length ? (
+                              <span className="card-meters">
+                                {liveMeters[key].map((m) => (
+                                  <span
+                                    key={m.label}
+                                    className="card-meter"
+                                    title={
+                                      m.resetsAt
+                                        ? `${m.label} ${tr('剩余', '剩餘', 'left')} ${m.remaining}% · ${tr('重置于', '重置於', 'Resets')} ${new Date(m.resetsAt).toLocaleString(locale)}`
+                                        : `${m.label} ${tr('剩余', '剩餘', 'left')} ${m.remaining}%`
+                                    }
+                                  >
+                                    <span className="card-meter-head">
+                                      <span>{m.label}</span>
+                                      <strong>{m.remaining}%</strong>
+                                    </span>
+                                    <span className="card-meter-track">
+                                      <i
+                                        className={
+                                          m.remaining <= 10
+                                            ? 'low'
+                                            : m.remaining <= 25
+                                              ? 'mid'
+                                              : 'ok'
+                                        }
+                                        style={{ width: `${m.remaining}%` }}
+                                      />
+                                    </span>
+                                  </span>
+                                ))}
+                              </span>
+                            ) : null}
                           </span>
                           <span className="status-mark">
                             {summary &&
@@ -1193,6 +1319,28 @@ export function AccountVerdicts({
                         <span className="lab-meta">
                           {available.has(model) ? labels.untested : unavailable}
                         </span>
+                      )}
+                      {policy && onToggleExclude && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={excludingKey === currentRow.key}
+                          onClick={async () => {
+                            setExcludingKey(currentRow.key);
+                            try {
+                              await onToggleExclude(
+                                currentRow.key,
+                                !policy.excluded?.includes(currentRow.key),
+                              );
+                            } finally {
+                              setExcludingKey('');
+                            }
+                          }}
+                        >
+                          {policy.excluded?.includes(currentRow.key)
+                            ? tr('恢复自动巡检', '恢復自動巡檢', 'Include in monitor')
+                            : tr('排除自动巡检', '排除自動巡檢', 'Exclude from monitor')}
+                        </button>
                       )}
                     </div>
                     {entry && (
