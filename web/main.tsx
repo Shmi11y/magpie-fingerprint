@@ -2488,24 +2488,31 @@ function About({
       await navigator.clipboard.writeText(url);
       setCopied(url);
     } catch {
-      const address = document.getElementById(`about-address-${index}`);
-      const selection = window.getSelection();
-      if (address && selection) {
-        const range = document.createRange();
-        range.selectNodeContents(address);
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
       let success = false;
       try {
         success = document.execCommand('copy');
       } catch {
-        // Leave the address selected so it can be copied manually.
+        // Leave fallback selection below if execCommand fails.
       }
+      document.body.removeChild(ta);
       if (success) {
-        selection?.removeAllRanges();
         setCopied(url);
       } else {
+        const address = document.getElementById(`about-address-${index}`);
+        const selection = window.getSelection();
+        if (address && selection) {
+          const range = document.createRange();
+          range.selectNodeContents(address);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
         setCopied('');
         setCopyFailed(url);
       }

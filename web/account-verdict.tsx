@@ -263,7 +263,7 @@ function AccountPanel({
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const panel = ref.current!;
-    const narrow = window.matchMedia('(max-width: 1219px)');
+    const narrow = window.matchMedia('(max-width: 1179px)');
     const sync = () => {
       panel.close();
       if (narrow.matches) panel.showModal();
@@ -831,6 +831,11 @@ export function AccountVerdicts({
             </button>
           );
         })}
+        {visible.length !== members.length && (
+          <span className="filter-ratio">
+            {visible.length} / {members.length}
+          </span>
+        )}
       </div>
       <div className={'overview-content' + (currentRow ? ' has-detail' : '')}>
         <div className="overview-table">
