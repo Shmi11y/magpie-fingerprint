@@ -653,6 +653,51 @@ export function MonitorSettings({
                     {hookStatus.text}
                   </small>
                 )}
+                <div className="webhook-opts">
+                  <label className="policy-alert">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(policy.webhookOnlyDegrade)}
+                      onChange={(e) =>
+                        setLimits({ ...policy, webhookOnlyDegrade: e.target.checked })
+                      }
+                    />
+                    {tr(
+                      '仅在降智、限流或失败时推送（忽略恢复正常通知）',
+                      '僅在降智、限流或失敗時推送（忽略恢復正常通知）',
+                      'Push degradation, throttling or failures only (skip recoveries)',
+                    )}
+                  </label>
+                  <div className="quiet-row">
+                    <span>{tr('免打扰时段', '免打擾時段', 'Quiet hours')}</span>
+                    <input
+                      type="time"
+                      aria-label={tr('免打扰开始时间', '免打擾開始時間', 'Quiet start')}
+                      value={policy.webhookQuietStart ?? ''}
+                      onChange={(e) =>
+                        setLimits({ ...policy, webhookQuietStart: e.target.value })
+                      }
+                    />
+                    <span>–</span>
+                    <input
+                      type="time"
+                      aria-label={tr('免打扰结束时间', '免打擾結束時間', 'Quiet end')}
+                      value={policy.webhookQuietEnd ?? ''}
+                      onChange={(e) => setLimits({ ...policy, webhookQuietEnd: e.target.value })}
+                    />
+                    {(policy.webhookQuietStart || policy.webhookQuietEnd) && (
+                      <button
+                        type="button"
+                        className="ghost-button"
+                        onClick={() =>
+                          setLimits({ ...policy, webhookQuietStart: '', webhookQuietEnd: '' })
+                        }
+                      >
+                        {tr('清除', '清除', 'Clear')}
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <small className="lab-meta">
                   {tr(
                     '仅在账号状态变化时推送邮箱与状态变更，绝不发送凭证、提示词或模型回复。',

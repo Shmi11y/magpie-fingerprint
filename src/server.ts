@@ -8,8 +8,13 @@ import {
   type Detector,
 } from '../vendor/lmfpd-sdk/index.js';
 import { options, type Options } from './config';
-import { syncAliases, syncCodexOrder, syncManualAlias } from './aliases';
-import { buildChangeNotification, sendWebhook } from './notify';
+import { setCodexCustomRemark, syncAliases, syncCodexOrder, syncManualAlias } from './aliases';
+import {
+  buildChangeNotification,
+  filterWebhookChanges,
+  isQuietWindow,
+  sendWebhook,
+} from './notify';
 import { Badges } from './badges';
 import { Gateway, accountHeader } from './gateway';
 import { executeStrategy } from './strategy';
@@ -735,8 +740,16 @@ export async function startServer(input: Options = {}) {
             !job.results.some((r) => issue(r.verdict?.automatic))))
       )
         job.alert = 'unread';
-      if (job.changes.length && activePolicy?.webhookUrl && !opt.demo) {
-        void sendWebhook(activePolicy.webhookUrl, buildChangeNotification(job));
+      if (
+        job.changes.length &&
+        activePolicy?.webhookUrl &&
+        !opt.demo &&
+        !isQuietWindow(activePolicy.webhookQuietStart, activePolicy.webhookQuietEnd)
+      ) {
+        const pushChanges = filterWebhookChanges(job.changes, activePolicy.webhookOnlyDegrade);
+        if (pushChanges.length) {
+          void sendWebhook(activePolicy.webhookUrl, buildChangeNotification(job, pushChanges));
+        }
       }
       // Publish completion after releasing the run, and queue its final write
       // before a new batch or a history deletion can touch the store.
@@ -1340,21 +1353,43 @@ export async function startServer(input: Options = {}) {
                 });
                 response = json({ ok: true, changed });
               }
+            } else if (path === '/api/codex-remark' && req.method === 'POST') {
+              if (opt.demo) {
+                response = json({ ok: false, error: '演示模式不支持修改本机备注。' }, 400);
+              } else {
+                const body = JSON.parse(await boundedText(req, 2048)) as {
+                  account?: string;
+                  remark?: string;
+                } | null;
+                if (!body?.account || typeof body.remark !== 'string')
+                  throw new RequestError('Invalid remark request.', 400);
+                const res = await setCodexCustomRemark(body.account, body.remark, accounts);
+                if (res.ok) historyRevision++;
+                response = json(res, res.ok ? 200 : 400);
+              }
             } else if (path === '/api/monitor/exclude' && req.method === 'POST') {
               if (monitorRunning)
                 throw new RequestError('Wait for the current round before editing.', 409);
-              const body = JSON.parse(await boundedText(req, 1024)) as {
+              const body = JSON.parse(await boundedText(req, 4096)) as {
                 key?: string;
+                keys?: string[];
                 excluded?: boolean;
               } | null;
-              if (!body?.key || typeof body.excluded !== 'boolean')
+              const targetKeys = Array.isArray(body?.keys)
+                ? body.keys.filter((k): k is string => typeof k === 'string' && Boolean(k))
+                : body?.key
+                  ? [body.key]
+                  : [];
+              if (!targetKeys.length || typeof body?.excluded !== 'boolean')
                 throw new RequestError('Invalid exclude request.', 400);
               const updated = await presets.update(ACCOUNT_MONITOR_ID, (current) => {
                 if (!current) throw new RequestError('Set up account monitoring first.', 404);
                 const prev = readPolicy(current.policy);
                 const set = new Set(prev.excluded ?? []);
-                if (body.excluded) set.add(body.key!);
-                else set.delete(body.key!);
+                for (const k of targetKeys) {
+                  if (body.excluded) set.add(k);
+                  else set.delete(k);
+                }
                 return {
                   ...current,
                   savedAt: Math.max(Date.now(), (current.savedAt ?? 0) + 1),
@@ -1424,6 +1459,18 @@ export async function startServer(input: Options = {}) {
               }
               historyRevision++;
               response = json(job);
+            } else if (path === '/api/jobs/ack-all' && req.method === 'POST') {
+              if (managingData) throw new RequestError('Wait for the current operation.', 409);
+              let count = 0;
+              for (const current of [...store.jobs.values()]) {
+                if (current.alert !== 'unread') continue;
+                const updated = await store.update(current.id, (item) =>
+                  item.alert === 'unread' ? { ...item, alert: 'read' } : item,
+                );
+                if (updated) count++;
+              }
+              if (count > 0) historyRevision++;
+              response = json({ ok: true, count });
             } else {
               const m = path.match(/^\/api\/jobs\/([\w-]+)(?:\/(cancel|events|export|ack))?$/);
               const job = m ? store.jobs.get(m[1]) : undefined;

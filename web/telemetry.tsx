@@ -5,6 +5,7 @@ import { comparisons, type Point } from '../src/evidence';
 import { ComparisonNote, signals, pct } from './monitor-evidence';
 import type { Locale } from './locale';
 import { methodLabel } from './method';
+import { stripLegacyLabel } from './badge';
 
 export { seriesByAccount, type Point } from '../src/evidence';
 const lang = (l: Locale) => (cn: string, tw: string, en: string) =>
@@ -226,10 +227,14 @@ export function AlertCenter({
   jobs,
   locale,
   onRead,
+  onReadAll,
+  onSelect,
 }: {
   jobs: Job[];
   locale: Locale;
   onRead: (id: string) => Promise<void>;
+  onReadAll?: () => Promise<void>;
+  onSelect?: (account: string, model: string) => void;
 }) {
   const tr = lang(locale);
   const rounds = new Map<string, Job[]>();
@@ -300,6 +305,30 @@ export function AlertCenter({
         <header>
           <strong>{label}</strong>
           {hasUnread && <span>{unread}</span>}
+          {hasUnread && (
+            <button
+              type="button"
+              className="alert-read-all"
+              disabled={reading}
+              onClick={async () => {
+                closeButton.current?.focus({ preventScroll: true });
+                setReading(true);
+                try {
+                  if (onReadAll) {
+                    await onReadAll();
+                  } else {
+                    for (const batches of alerts) {
+                      for (const job of batches) await onRead(job.id);
+                    }
+                  }
+                } finally {
+                  setReading(false);
+                }
+              }}
+            >
+              {tr('全部已读', '全部已讀', 'Mark all read')}
+            </button>
+          )}
           <button
             ref={closeButton}
             type="button"
@@ -374,15 +403,17 @@ export function AlertCenter({
                         const change = j.changes?.find((c) => c.resultId === r.id);
                         const recovered = change?.to === 'normal' || change?.to === 'passed';
                         const to = change?.to ?? r.verdict!.automatic;
-                        return (
-                          <div key={r.id} className="alert-event">
+                        const content = (
+                          <>
                             {recovered ? (
                               <CheckCircle size={16} className="recovered" />
                             ) : (
                               <WarningCircle size={16} />
                             )}
                             <div>
-                              <strong>{r.target.accountName || r.target.account}</strong>
+                              <strong>
+                                {stripLegacyLabel(r.target.accountName || '') || r.target.account}
+                              </strong>
                               <span>
                                 {r.target.model} ·{' '}
                                 {methodLabel(r.strategy ?? r.probeMethod, locale)}
@@ -396,6 +427,24 @@ export function AlertCenter({
                                   tr('（已人工改判）', '（已人工改判）', ' (overridden)')}
                               </span>
                             </div>
+                          </>
+                        );
+                        return onSelect && r.target.account ? (
+                          <button
+                            key={r.id}
+                            type="button"
+                            className="alert-event alert-event-btn"
+                            title={tr('查看该账号详情', '查看該帳號詳情', 'Open account details')}
+                            onClick={() => {
+                              dismiss();
+                              onSelect(r.target.account!, r.target.model);
+                            }}
+                          >
+                            {content}
+                          </button>
+                        ) : (
+                          <div key={r.id} className="alert-event">
+                            {content}
                           </div>
                         );
                       })}

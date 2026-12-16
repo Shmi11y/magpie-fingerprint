@@ -12,16 +12,11 @@ for investigation, not proof of model identity.
 
 ![Fingerprint workspace (explicit demo data)](docs/preview.png)
 
-- Select up to 24 model/account pairs across providers, with the same test method per batch.
-- Reuse Magpie authentication and native endpoint metadata; optionally pin an account.
-- Choose editable Codex CLI, Claude Code, OpenCode, Cline or Roo Code header presets,
-  or enter per-batch headers in Advanced settings;
-  other headers require the provider's `passHeaders` setting in Magpie.
-- Follow live sample counts, cancel work, and inspect the actual response route.
-- Compare ranked candidates, including partial and unscorable outcomes.
-- Keep raw replies and data versions in local history; export or copy JSON.
-- Magpie's native page bridge, controls and design tokens; follows the host's theme and language.
-- Compact model lists, keyboard-accessible view tabs, and narrow-screen layouts.
+- **Magpie-native Card Matrix UI**: KPI summary strip, adaptive 1–3 column card & compact list views across `420px`–`4K`, live `5h / 7d` remaining quota progress bars, and full host theme/language sync.
+- **Account status badges, Codex remarks & pool governance**: Colored-dot remarks (`🟠降智` / `🔴限流降智`) beside Codex emails with inline custom note editing, automatic healthy-first pool sorting (`Sync order`), and optional `--for <N>h` auto-quarantine (always retaining ≥1 healthy account).
+- **Fast operations & diagnostics**: Clickable status-change alerts with one-click **Mark all read**, fine-grained `Degraded` / `Limited` filters, overview sort switching (`Issues / Healthy / Quota`), batch select (retest, mark normal/degraded, exclude/include monitor), Markdown/CSV health summary export, reasoning-depth drop detection, Codex `x-codex-turn-state` / `safety-buffering` headers, and 7-day health profile.
+- **External push alerts**: Optional status-change push to Bark, ntfy, Feishu, WeCom, DingTalk, Discord, or generic Webhooks with one-click test push, degrade-only filtering, and quiet hours.
+- Select up to 24 model/account pairs across providers with editable Codex CLI, Claude Code, OpenCode, Cline or Roo Code header presets, live sample counts, cancellation, route inspection, and local history/backup.
 
 ## Install
 
@@ -39,7 +34,7 @@ New manual runs and schedules default to **Smart check**. Existing schedules kee
 
 **Custom mix** runs the chosen checks in order, up to 17 requests. Fingerprinting uses three requests. Each standalone prompt below uses a fresh session.
 
-- **Ciallo** (minimal estimated usage) sends only `ciallo`. A kaomoji passes the style check. A missing kaomoji is a weak signal worth checking with a fingerprint test.
+- **Ciallo** (minimal estimated usage) sends only `ciallo`. A reply with a kaomoji passes; a reply without a kaomoji flags suspected degradation (`🟠降智`); no reply (other than confirmed quota exhaustion) flags rate-limiting (`🔴限流降智`).
 - **Car wash** (low) asks how to take a car to a wash 50 metres away.
 - **Instructions** (low) checks sorting, odd-number filtering, squaring and a one-line JSON response.
 - **Candy puzzle** (medium) checks the minimum guaranteed draw of 21 candies.
@@ -107,9 +102,9 @@ The account status and sampling views draw on [Magpie Fingerprint Lab](https://g
 
 The plugin syncs colored-dot labels to identifiable local Codex account aliases right next to the email and displays status badges in the **Overview** view. Custom remarks are preserved after the label and restored automatically upon recovery.
 
-- **🟠降智 (Degraded)**: Flags any individual top candidate differing from the referenced target, or suspected degradation in a smart check.
-- **🔴限流降智 (Limited)**: Takes precedence for failed requests or fewer than three valid fingerprint samples, except confirmed quota exhaustion. Single quick checks do not require three samples.
-- **Normal / Recovery**: Accounts flagged as degraded or limited (including legacy `降智` / `限流降智` remarks) run three fingerprint samples directly during smart rechecks. Three matching samples update the badge to **Normal** and clear the abnormal alias prefix while keeping custom remarks intact. Exhausted quota, skips, cancellations, demo and standalone CLI runs leave existing aliases unchanged.
+- **🟠降智 (Degraded)**: Flags any individual top candidate differing from the referenced target, Ciallo replies without kaomoji, or suspected degradation in a smart check.
+- **🔴限流降智 (Limited)**: Takes precedence for failed requests, Ciallo no-reply rate limits, or fewer than three valid fingerprint samples, except confirmed quota exhaustion. Single quick checks do not require three samples.
+- **Normal / Recovery & Auto-Sorting**: Accounts flagged as degraded or limited run three fingerprint samples directly during smart rechecks. Three matching samples update the badge to **Normal** and clear the abnormal alias prefix while keeping custom remarks intact. Manual verdict overrides and inline custom note edits stay synced with Codex aliases and Magpie pool ordering (healthy first, degraded middle, limited last), with optional `--for <N>h` auto-quarantine in **Automatic tests**.
 
 These screening badges do not prove throttling or degradation. History retains individual candidates, aggregate ranking and error details.
 

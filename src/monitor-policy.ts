@@ -14,6 +14,9 @@ export interface MonitorPolicy {
   quarantine?: QuarantineMode;
   quarantineHours?: number;
   webhookUrl?: string;
+  webhookOnlyDegrade?: boolean;
+  webhookQuietStart?: string;
+  webhookQuietEnd?: string;
 }
 
 export const defaults: MonitorPolicy = {
@@ -28,6 +31,9 @@ export const defaults: MonitorPolicy = {
   quarantine: 'off',
   quarantineHours: 6,
   webhookUrl: '',
+  webhookOnlyDegrade: false,
+  webhookQuietStart: '',
+  webhookQuietEnd: '',
 };
 
 export function isValidWebhookUrl(raw: unknown): boolean {
@@ -61,12 +67,18 @@ export function readPolicy(input: unknown): MonitorPolicy {
     quarantine,
     quarantineHours,
     webhookUrl,
+    webhookOnlyDegrade,
+    webhookQuietStart,
+    webhookQuietEnd,
   } = {
     ...defaults,
     ...input,
   };
   const clock = (s: unknown) => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+  const optClock = (s: unknown) => s === '' || s === undefined || clock(s);
   const cleanWebhook = typeof webhookUrl === 'string' ? webhookUrl.trim() : '';
+  const cleanQuietStart = typeof webhookQuietStart === 'string' ? webhookQuietStart.trim() : '';
+  const cleanQuietEnd = typeof webhookQuietEnd === 'string' ? webhookQuietEnd.trim() : '';
   if (
     !Number.isInteger(dailyLimit) ||
     dailyLimit < 0 ||
@@ -88,7 +100,10 @@ export function readPolicy(input: unknown): MonitorPolicy {
     !Number.isInteger(quarantineHours) ||
     (quarantineHours as number) < 1 ||
     (quarantineHours as number) > 168 ||
-    !isValidWebhookUrl(cleanWebhook)
+    !isValidWebhookUrl(cleanWebhook) ||
+    typeof webhookOnlyDegrade !== 'boolean' ||
+    !optClock(cleanQuietStart) ||
+    !optClock(cleanQuietEnd)
   )
     throw new Error('Invalid monitoring limits or time window');
   return {
@@ -103,6 +118,9 @@ export function readPolicy(input: unknown): MonitorPolicy {
     quarantine: quarantine as QuarantineMode,
     quarantineHours: quarantineHours as number,
     webhookUrl: cleanWebhook,
+    webhookOnlyDegrade,
+    webhookQuietStart: cleanQuietStart,
+    webhookQuietEnd: cleanQuietEnd,
   };
 }
 

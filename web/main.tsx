@@ -243,6 +243,11 @@ function App() {
   const stopQueue = useRef(false);
   const [batchProgress, setBatchProgress] = useState('');
   const [statusProvider, setStatusProvider] = useState('');
+  const [focusAccount, setFocusAccount] = useState<{
+    account: string;
+    model?: string;
+    seq: number;
+  }>();
   const [job, setJob] = useState<Job | null>(null);
   const [history, setHistory] = useState<Job[]>([]);
   const [monitor, setMonitor] = useState<Preset>();
@@ -717,6 +722,19 @@ function App() {
       updatesEpoch.current++;
     }
   };
+  const markAllRead = async () => {
+    updatesEpoch.current++;
+    try {
+      await api('api/jobs/ack-all', { method: 'POST' });
+      setHistory((current) =>
+        current.map((item) => (item.alert === 'unread' ? { ...item, alert: 'read' } : item)),
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      updatesEpoch.current++;
+    }
+  };
   const clearHistory = async () => {
     setClearingHistory(true);
     setError('');
@@ -835,7 +853,19 @@ function App() {
               {monitorStatusLabel}
             </button>
           )}
-          <AlertCenter jobs={history} locale={t.locale} onRead={markRead} />
+          <AlertCenter
+            jobs={history}
+            locale={t.locale}
+            onRead={markRead}
+            onReadAll={markAllRead}
+            onSelect={(account, model) => {
+              const matched = boot?.accounts.find((a) => a.id === account);
+              const targetProvider = matched?.provider || model.split('/')[0];
+              if (targetProvider) setStatusProvider(targetProvider);
+              setSection('accounts');
+              setFocusAccount({ account, model, seq: Date.now() });
+            }}
+          />
           {boot?.demo ? (
             <span className="badge">{t.demo}</span>
           ) : (
@@ -1048,6 +1078,7 @@ function App() {
                   });
                   return res.changed;
                 }}
+                focusTarget={focusAccount}
                 onToggleExclude={async (key, excluded) => {
                   const updated = await api<Preset>('api/monitor/exclude', {
                     method: 'POST',
@@ -1055,6 +1086,41 @@ function App() {
                   });
                   setMonitor(updated);
                 }}
+                onBatchExclude={async (keys, excluded) => {
+                  const updated = await api<Preset>('api/monitor/exclude', {
+                    method: 'POST',
+                    body: JSON.stringify({ keys, excluded }),
+                  });
+                  setMonitor(updated);
+                }}
+                onSaveRemark={
+                  boot.demo
+                    ? undefined
+                    : async (accountId, remark) => {
+                        const res = await api<{ ok: boolean; alias?: string; error?: string }>(
+                          'api/codex-remark',
+                          {
+                            method: 'POST',
+                            body: JSON.stringify({ account: accountId, remark }),
+                          },
+                        );
+                        if (res.ok) {
+                          setBoot((cur) =>
+                            cur
+                              ? {
+                                  ...cur,
+                                  accounts: cur.accounts.map((a) =>
+                                    a.provider === 'codex' && a.id === accountId
+                                      ? { ...a, name: res.alias || a.id }
+                                      : a,
+                                  ),
+                                }
+                              : cur,
+                          );
+                        }
+                        return res;
+                      }
+                }
                 initialMethod={monitor?.config.method ?? (monitor ? 'fingerprint' : 'smart')}
                 quickSettings={monitor?.config}
                 policy={monitor?.policy}

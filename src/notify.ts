@@ -1,6 +1,8 @@
 import { isValidWebhookUrl } from './monitor-policy';
 import type { Job, MonitorStatus } from './types';
 
+export type StatusChange = NonNullable<Job['changes']>[number];
+
 export type WebhookFormat =
   | 'bark'
   | 'ntfy'
@@ -48,8 +50,29 @@ const statusName = (s?: MonitorStatus) =>
     mixed: '多种异常',
   })[s ?? 'pending'] ?? (s || '未知');
 
-export function buildChangeNotification(job: Job) {
-  const changes = job.changes ?? [];
+export function isQuietWindow(start?: string, end?: string, now = new Date()): boolean {
+  if (!start || !end) return false;
+  const parse = (s: string) => {
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(s.trim());
+    return m ? Number(m[1]) * 60 + Number(m[2]) : undefined;
+  };
+  const s = parse(start);
+  const e = parse(end);
+  if (s === undefined || e === undefined || s === e) return false;
+  const cur = now.getHours() * 60 + now.getMinutes();
+  return s < e ? cur >= s && cur < e : cur >= s || cur < e;
+}
+
+export function filterWebhookChanges(
+  changes: StatusChange[],
+  onlyDegrade?: boolean,
+): StatusChange[] {
+  if (!onlyDegrade) return changes;
+  return changes.filter((c) => c.to !== 'normal' && c.to !== 'passed');
+}
+
+export function buildChangeNotification(job: Job, changesOverride?: StatusChange[]) {
+  const changes = changesOverride ?? job.changes ?? [];
   const byId = new Map(job.results.map((r) => [r.id, r]));
   const lines = changes.slice(0, 10).map((c) => {
     const r = byId.get(c.resultId);

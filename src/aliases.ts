@@ -22,6 +22,18 @@ export function nextAlias(current: string, mark: Mark) {
   return tag ? tag + (base ? ' · ' + base : '') : base;
 }
 
+export function preservePrefixRemark(current: string, customRemark: string): string {
+  const tag = current.split(' · ')[0];
+  const prefix =
+    tag === '🔴限流降智' || tag === '限流降智'
+      ? '🔴限流降智'
+      : tag === '🟠降智' || tag === '降智'
+        ? '🟠降智'
+        : '';
+  const clean = customRemark.trim().replace(ALIAS_PREFIX, '').trim();
+  return prefix ? (clean ? `${prefix} · ${clean}` : prefix) : clean;
+}
+
 export async function cliAlias(id: string, value?: string) {
   const exe = process.platform === 'win32' ? 'magpie.com' : 'magpie';
   const args = ['accounts', 'alias', 'codex', id];
@@ -166,6 +178,44 @@ export async function syncCodexOrder(
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function setCodexCustomRemark(
+  id: string,
+  customRemark: string,
+  accounts: Account[],
+  command = cliAlias,
+): Promise<{ ok: boolean; alias?: string; error?: string }> {
+  const trimmed = customRemark.trim();
+  if (/[\r\n\0]/.test(trimmed) || trimmed.startsWith('-') || trimmed.length > 120) {
+    return { ok: false, error: '备注不能包含换行、以 - 开头或超过 120 字。' };
+  }
+  const email = id.split(' · ')[0].toLowerCase();
+  const matches = accounts.filter(
+    (a) => a.provider === 'codex' && a.id.split(' · ')[0].toLowerCase() === email,
+  );
+  if (
+    !/^[^\s@-][^\s@]*@[^\s@]+$/.test(email) ||
+    /[\r\n\0]/.test(id) ||
+    matches.length !== 1 ||
+    matches[0].id !== id
+  ) {
+    return { ok: false, error: '无法唯一匹配本机 Codex 账号。' };
+  }
+  try {
+    const current = await command(id);
+    if (/[\r\n\0]/.test(current) || current.startsWith('-') || current.length > 256)
+      throw Error('invalid current alias');
+    const next = preservePrefixRemark(current, trimmed);
+    if (next !== current) {
+      await command(id, next);
+      if ((await command(id)) !== next) throw Error('verification mismatch');
+    }
+    matches[0].name = next || id;
+    return { ok: true, alias: next };
+  } catch {
+    return { ok: false, error: '写入 Magpie Codex 备注失败。' };
   }
 }
 

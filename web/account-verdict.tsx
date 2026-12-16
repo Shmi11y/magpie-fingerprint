@@ -309,6 +309,66 @@ function AccountPanel({
     </dialog>
   );
 }
+export type SummaryRow = {
+  account: string;
+  badge: string;
+  status: string;
+  m5h: string;
+  m7d: string;
+  rate7d: string;
+  load: string;
+  testedAt: string;
+};
+
+export function buildSummaryMarkdown(rows: SummaryRow[], locale: Locale): string {
+  const tr = (a: string, b: string, c: string) => translate(locale, a, b, c);
+  const esc = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+  const headers = [
+    tr('账号', '帳號', 'Account'),
+    tr('标记', '標記', 'Badge'),
+    tr('状态', '狀態', 'Status'),
+    '5h',
+    '7d',
+    tr('7天正常率', '7天正常率', '7d Healthy'),
+    tr('过载', '過載', 'Load'),
+    tr('最新检测', '最新檢測', 'Tested'),
+  ];
+  const lines = [
+    `| ${headers.join(' | ')} |`,
+    `| ${headers.map(() => '---').join(' | ')} |`,
+    ...rows.map((r) =>
+      `| ${[r.account, r.badge, r.status, r.m5h, r.m7d, r.rate7d, r.load, r.testedAt]
+        .map(esc)
+        .join(' | ')} |`,
+    ),
+  ];
+  return lines.join('\n');
+}
+
+export function buildSummaryCsv(rows: SummaryRow[], locale: Locale): string {
+  const tr = (a: string, b: string, c: string) => translate(locale, a, b, c);
+  const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
+  const headers = [
+    tr('账号', '帳號', 'Account'),
+    tr('标记', '標記', 'Badge'),
+    tr('状态', '狀態', 'Status'),
+    '5h',
+    '7d',
+    tr('7天正常率', '7天正常率', '7d Healthy'),
+    tr('过载', '過載', 'Load'),
+    tr('最新检测', '最新檢測', 'Tested'),
+  ];
+  const lines = [
+    headers.map(esc).join(','),
+    ...rows.map((r) =>
+      [r.account, r.badge, r.status, r.m5h, r.m7d, r.rate7d, r.load, r.testedAt]
+        .map(esc)
+        .join(','),
+    ),
+  ];
+  return '\uFEFF' + lines.join('\r\n');
+}
+
 export function AccountVerdicts({
   busy,
   onTest,
@@ -320,7 +380,10 @@ export function AccountVerdicts({
   compareActive,
   compareDisabled,
   liveMeters,
+  focusTarget,
   onToggleExclude,
+  onBatchExclude,
+  onSaveRemark,
   onSyncCodexOrder,
   initialMethod,
   quickSettings,
@@ -346,7 +409,13 @@ export function AccountVerdicts({
   compareActive?: boolean;
   compareDisabled?: boolean;
   liveMeters?: Record<string, QuotaMeter[]>;
+  focusTarget?: { account: string; model?: string; seq: number };
   onToggleExclude?: (key: string, excluded: boolean) => Promise<void>;
+  onBatchExclude?: (keys: string[], excluded: boolean) => Promise<void>;
+  onSaveRemark?: (
+    accountId: string,
+    remark: string,
+  ) => Promise<{ ok: boolean; alias?: string; error?: string }>;
   onSyncCodexOrder?: () => Promise<boolean>;
   initialMethod?: TestMethod;
   quickSettings?: RunSettings;
@@ -416,7 +485,12 @@ export function AccountVerdicts({
     'unavailable',
   ];
   const [filter, setFilter] = useState<
-    (typeof priority)[number] | 'review' | 'emptyNow' | HealthFlag
+    | (typeof priority)[number]
+    | 'review'
+    | 'emptyNow'
+    | 'badge:degraded'
+    | 'badge:limited'
+    | HealthFlag
   >();
   const [detail, setDetail] = useState<string>();
   const [detailModel, setDetailModel] = useState<string>();
@@ -440,6 +514,15 @@ export function AccountVerdicts({
   });
   const [syncState, setSyncState] = useState<'idle' | 'busy' | 'done'>('idle');
   const [excludingKey, setExcludingKey] = useState('');
+  const [batchMode, setBatchMode] = useState(false);
+  const [pickedKeys, setPickedKeys] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied'>('idle');
+  const [editingRemark, setEditingRemark] = useState(false);
+  const [remarkDraft, setRemarkDraft] = useState('');
+  const [remarkBusy, setRemarkBusy] = useState(false);
+  const [remarkError, setRemarkError] = useState('');
+  const lastFocusSeq = useRef(0);
   const switchView = (mode: 'cards' | 'list') => {
     setViewMode(mode);
     try {
@@ -564,7 +647,11 @@ export function AccountVerdicts({
   const matches = (row: (typeof rows)[number], value: typeof filter) =>
     value === 'emptyNow'
       ? row.quotaNow === 'empty'
-      : row.status === value || row.flags.some((f) => f === value);
+      : value === 'badge:degraded'
+        ? row.account.badge === 'degraded'
+        : value === 'badge:limited'
+          ? row.account.badge === 'limited'
+          : row.status === value || row.flags.some((f) => f === value);
   const activeFilter = rows.some((row) => matches(row, filter)) ? filter : undefined;
   const query = search.trim().toLowerCase();
   const visible = rows.filter(
@@ -592,6 +679,29 @@ export function AccountVerdicts({
   const attention = visible.filter((r) => r.issues.length);
   const signature = JSON.stringify([quickMethod, retests]);
   const currentRow = visible.find((row) => row.key === detail && row.models.length);
+  useEffect(() => {
+    setEditingRemark(false);
+    setRemarkError('');
+  }, [detail]);
+  useEffect(() => {
+    setPickedKeys((prev) => prev.filter((k) => rows.some((r) => r.key === k)));
+  }, [provider]);
+  useEffect(() => {
+    if (!focusTarget || focusTarget.seq === lastFocusSeq.current) return;
+    const hit = rows.find((r) => r.account.id === focusTarget.account);
+    if (!hit) return;
+    lastFocusSeq.current = focusTarget.seq;
+    setFilter(undefined);
+    setOnlyIssues(false);
+    setSearch('');
+    setBatchMode(false);
+    setDetail(hit.key);
+    if (focusTarget.model && hit.models.includes(focusTarget.model)) {
+      setDetailModel(focusTarget.model);
+    } else {
+      setDetailModel(undefined);
+    }
+  }, [focusTarget?.seq, rows]);
   const warnings = new Set<Comparison>();
   for (const row of visible)
     for (const model of row.models) {
@@ -649,6 +759,66 @@ export function AccountVerdicts({
       r.account.badge === 'limited',
   ).length;
   const emptyCount = rows.filter((r) => matches(r, 'emptyNow')).length;
+  const badgeDegradedCount = rows.filter((r) => r.account.badge === 'degraded').length;
+  const badgeLimitedCount = rows.filter((r) => r.account.badge === 'limited').length;
+  const pickedSet = new Set(pickedKeys);
+  const pickedRows = visible.filter((r) => pickedSet.has(r.key));
+  const togglePick = (key: string) =>
+    setPickedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  const buildExportRows = (): SummaryRow[] =>
+    visible.map((row) => {
+      const h = row.health[row.models.indexOf(row.primary)];
+      const summary = row.results?.get(row.primary)?.[0];
+      const meters = liveMeters?.[row.key] ?? [];
+      const m5h = meters.find((m) => m.label === '5h');
+      const m7d = meters.find((m) => m.label === '7d');
+      const badgeLabel =
+        row.account.badge === 'normal'
+          ? tr('正常', '正常', 'Normal')
+          : row.account.badge === 'degraded'
+            ? tr('降智', '降智', 'Degraded')
+            : row.account.badge === 'limited'
+              ? tr('限流降智', '限流降智', 'Limited')
+              : '—';
+      const loadText = h?.total ? `${h.loads}/${h.total}` : '—';
+      const testedAt = summary
+        ? new Date(summary.job.createdAt).toLocaleString(locale, {
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          })
+        : '—';
+      return {
+        account: stripLegacyLabel(row.account.name) || row.account.id,
+        badge: badgeLabel,
+        status: labels[row.status] ?? row.status,
+        m5h: m5h ? `${m5h.remaining}%` : '—',
+        m7d: m7d ? `${m7d.remaining}%` : '—',
+        rate7d: h?.healthyRate !== undefined ? `${h.healthyRate}%` : '—',
+        load: loadText,
+        testedAt,
+      };
+    });
+  const copySummary = async () => {
+    const md = buildSummaryMarkdown(buildExportRows(), locale);
+    try {
+      await navigator.clipboard.writeText(md);
+      setCopyState('copied');
+      setTimeout(() => setCopyState('idle'), 2000);
+    } catch {}
+  };
+  const downloadCsv = () => {
+    const csv = buildSummaryCsv(buildExportRows(), locale);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fingerprint-summary-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
   return (
     <div className="account-verdicts">
       <div className="overview-kpis" role="group" aria-label={tr('状态总览', '狀態總覽', 'Status summary')}>
@@ -843,6 +1013,32 @@ export function AccountVerdicts({
         >
           {tr('全部', '全部', 'All')} <strong>{members.length}</strong>
         </button>
+        {badgeDegradedCount > 0 && (
+          <button
+            type="button"
+            className="degraded"
+            aria-pressed={activeFilter === 'badge:degraded'}
+            onClick={() => {
+              setFilter(activeFilter === 'badge:degraded' ? undefined : 'badge:degraded');
+              setOnlyIssues(false);
+            }}
+          >
+            {tr('降智', '降智', 'Degraded')} <strong>{badgeDegradedCount}</strong>
+          </button>
+        )}
+        {badgeLimitedCount > 0 && (
+          <button
+            type="button"
+            className="failed"
+            aria-pressed={activeFilter === 'badge:limited'}
+            onClick={() => {
+              setFilter(activeFilter === 'badge:limited' ? undefined : 'badge:limited');
+              setOnlyIssues(false);
+            }}
+          >
+            {tr('限流降智', '限流降智', 'Limited')} <strong>{badgeLimitedCount}</strong>
+          </button>
+        )}
         {(
           [
             ...healthFlags,
@@ -929,8 +1125,166 @@ export function AccountVerdicts({
                   : tr('同步 Magpie 排序', '同步 Magpie 排序', 'Sync order')}
             </button>
           )}
+          <button
+            type="button"
+            className={'sub-tool-btn' + (batchMode ? ' is-on' : '')}
+            aria-pressed={batchMode}
+            onClick={() => {
+              setBatchMode((v) => !v);
+              setPickedKeys([]);
+            }}
+          >
+            {batchMode ? tr('退出批量', '退出批次', 'Done') : tr('批量操作', '批次操作', 'Select')}
+          </button>
+          <button
+            type="button"
+            className="sub-tool-btn"
+            disabled={!visible.length}
+            title={tr(
+              '复制当前账号健康汇总（Markdown 表格）',
+              '複製目前帳號健康彙總（Markdown 表格）',
+              'Copy account summary as Markdown table',
+            )}
+            onClick={copySummary}
+          >
+            {copyState === 'copied'
+              ? tr('已复制汇总', '已複製彙總', 'Copied')
+              : tr('复制汇总', '複製彙總', 'Copy MD')}
+          </button>
+          <button
+            type="button"
+            className="sub-tool-btn"
+            disabled={!visible.length}
+            title={tr('导出 CSV 表格', '匯出 CSV 表格', 'Export CSV')}
+            onClick={downloadCsv}
+          >
+            CSV
+          </button>
         </div>
       </div>
+      {batchMode && (
+        <div className="batch-bar" role="region" aria-label={tr('批量操作', '批次操作', 'Batch actions')}>
+          <span className="batch-count">
+            {tr(
+              `已选 ${pickedRows.length} / ${visible.length}`,
+              `已選 ${pickedRows.length} / ${visible.length}`,
+              `${pickedRows.length} / ${visible.length} selected`,
+            )}
+          </span>
+          <button
+            type="button"
+            className="sub-tool-btn"
+            onClick={() =>
+              setPickedKeys(
+                pickedRows.length === visible.length ? [] : visible.map((r) => r.key),
+              )
+            }
+          >
+            {pickedRows.length === visible.length
+              ? tr('取消全选', '取消全選', 'Clear')
+              : tr('全选当前', '全選目前', 'Select all')}
+          </button>
+          {onTest && (
+            <button
+              type="button"
+              className="sub-tool-btn primary-chip"
+              disabled={busy || batchBusy || !pickedRows.length}
+              onClick={() => {
+                const fallbackModel = providerModels[0]?.id;
+                const targets: Target[] = pickedRows.flatMap((r) => {
+                  const m = available.has(r.primary) ? r.primary : fallbackModel;
+                  return m
+                    ? [{ model: m, account: r.account.id, accountName: r.account.name }]
+                    : [];
+                });
+                if (targets.length) {
+                  onTest(targets, quickMethod);
+                  setBatchMode(false);
+                  setPickedKeys([]);
+                }
+              }}
+            >
+              {tr('批量复测', '批次複測', 'Retest')}
+            </button>
+          )}
+          <button
+            type="button"
+            className="sub-tool-btn"
+            disabled={batchBusy || !pickedRows.length}
+            onClick={async () => {
+              setBatchBusy(true);
+              try {
+                for (const r of pickedRows) {
+                  const e = r.results?.get(r.primary)?.[0];
+                  if (e) await onChange(e.job.id, e.result.id, 'normal');
+                }
+              } finally {
+                setBatchBusy(false);
+              }
+            }}
+          >
+            {tr('标为正常', '標為正常', 'Mark normal')}
+          </button>
+          <button
+            type="button"
+            className="sub-tool-btn"
+            disabled={batchBusy || !pickedRows.length}
+            onClick={async () => {
+              setBatchBusy(true);
+              try {
+                for (const r of pickedRows) {
+                  const e = r.results?.get(r.primary)?.[0];
+                  if (e) await onChange(e.job.id, e.result.id, 'degraded');
+                }
+              } finally {
+                setBatchBusy(false);
+              }
+            }}
+          >
+            {tr('标为降智', '標為降智', 'Mark degraded')}
+          </button>
+          {policy && onBatchExclude && (
+            <>
+              <button
+                type="button"
+                className="sub-tool-btn"
+                disabled={batchBusy || !pickedRows.length}
+                onClick={async () => {
+                  setBatchBusy(true);
+                  try {
+                    await onBatchExclude(
+                      pickedRows.map((r) => r.key),
+                      true,
+                    );
+                  } finally {
+                    setBatchBusy(false);
+                  }
+                }}
+              >
+                {tr('排除巡检', '排除巡檢', 'Exclude')}
+              </button>
+              <button
+                type="button"
+                className="sub-tool-btn"
+                disabled={batchBusy || !pickedRows.length}
+                onClick={async () => {
+                  setBatchBusy(true);
+                  try {
+                    await onBatchExclude(
+                      pickedRows.map((r) => r.key),
+                      false,
+                    );
+                  } finally {
+                    setBatchBusy(false);
+                  }
+                }}
+              >
+                {tr('恢复巡检', '恢復巡檢', 'Include')}
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <div className={'overview-content' + (currentRow ? ' has-detail' : '')}>
         <div className="overview-table">
           {!visible.length ? (
@@ -1018,21 +1372,33 @@ export function AccountVerdicts({
                       quickMethod,
                     );
                   };
-                  const Row = models.length ? 'button' : 'div';
+                  const picked = pickedSet.has(key);
+                  const Row = models.length || batchMode ? 'button' : 'div';
                   return (
                     <article
-                      className={'status-item' + (expanded ? ' is-selected' : '')}
+                      className={
+                        'status-item' +
+                        (expanded ? ' is-selected' : '') +
+                        (batchMode && picked ? ' is-picked' : '')
+                      }
                       key={key}
                     >
                       <div className={onTest ? 'status-actions' : ''}>
                         <Row
                           className="status-columns status-row"
-                          {...(models.length
+                          {...(models.length || batchMode
                             ? {
                                 type: 'button' as const,
-                                'aria-expanded': expanded,
-                                title: caption,
+                                'aria-expanded': batchMode ? undefined : expanded,
+                                'aria-pressed': batchMode ? picked : undefined,
+                                title: batchMode
+                                  ? tr('点击勾选或取消勾选', '點擊勾選或取消勾選', 'Toggle selection')
+                                  : caption,
                                 onClick: () => {
+                                  if (batchMode) {
+                                    togglePick(key);
+                                    return;
+                                  }
                                   setDetail(expanded ? undefined : key);
                                   setDetailModel(undefined);
                                 },
@@ -1044,6 +1410,14 @@ export function AccountVerdicts({
                               className="status-name"
                               title={name === account.id ? name : name + ' · ' + account.id}
                             >
+                              {batchMode && (
+                                <span
+                                  className={'pick-dot' + (picked ? ' on' : '')}
+                                  aria-hidden="true"
+                                >
+                                  {picked ? '✓' : ''}
+                                </span>
+                              )}
                               {excluded && (
                                 <small className="skip-tag">
                                   {tr('已排除', '已排除', 'Excluded')}
@@ -1277,10 +1651,70 @@ export function AccountVerdicts({
                     close={() => setDetail(undefined)}
                     label={tr('关闭详情', '關閉詳情', 'Close details')}
                   >
-                    <strong className={'verdict-badge ' + statuses[models.indexOf(model)]}>
-                      {labels[statuses[models.indexOf(model)]]}
-                    </strong>
-                    {name !== account.id && <small className="lab-meta">{account.id}</small>}
+                    <div className="drawer-meta-row">
+                      <strong className={'verdict-badge ' + statuses[models.indexOf(model)]}>
+                        {labels[statuses[models.indexOf(model)]]}
+                      </strong>
+                      {name !== account.id && <small className="lab-meta">{account.id}</small>}
+                      {account.provider === 'codex' && onSaveRemark && !editingRemark && (
+                        <button
+                          type="button"
+                          className="sub-tool-btn remark-trigger"
+                          onClick={() => {
+                            const custom = stripLegacyLabel(account.name);
+                            setRemarkDraft(custom === account.id ? '' : custom);
+                            setRemarkError('');
+                            setEditingRemark(true);
+                          }}
+                        >
+                          {tr('编辑备注', '編輯備註', 'Edit note')}
+                        </button>
+                      )}
+                    </div>
+                    {account.provider === 'codex' && onSaveRemark && editingRemark && (
+                      <form
+                        className="remark-editor"
+                        onSubmit={async (ev) => {
+                          ev.preventDefault();
+                          setRemarkBusy(true);
+                          setRemarkError('');
+                          try {
+                            const res = await onSaveRemark(account.id, remarkDraft);
+                            if (res.ok) setEditingRemark(false);
+                            else setRemarkError(res.error || tr('保存失败', '儲存失敗', 'Failed'));
+                          } catch (err) {
+                            setRemarkError(String(err));
+                          } finally {
+                            setRemarkBusy(false);
+                          }
+                        }}
+                      >
+                        <input
+                          type="text"
+                          maxLength={120}
+                          placeholder={tr(
+                            '输入手写备注（留空清除，自动保留降智标记）',
+                            '輸入手寫備註（留空清除，自動保留降智標記）',
+                            'Custom note (empty clears; auto badge preserved)',
+                          )}
+                          value={remarkDraft}
+                          onChange={(e) => setRemarkDraft(e.target.value)}
+                          disabled={remarkBusy}
+                        />
+                        <button type="submit" className="primary-button" disabled={remarkBusy}>
+                          {remarkBusy ? tr('保存中…', '儲存中…', 'Saving…') : tr('保存', '儲存', 'Save')}
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={remarkBusy}
+                          onClick={() => setEditingRemark(false)}
+                        >
+                          {tr('取消', '取消', 'Cancel')}
+                        </button>
+                        {remarkError && <small className="bank-error">{remarkError}</small>}
+                      </form>
+                    )}
                     <div className="lab-flex status-controls">
                       {models.length > 1 ? (
                         <AppMenu

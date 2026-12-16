@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -14,6 +14,8 @@ import type { Account } from '../src/types';
 import { addAccountVerdicts } from '../src/verdict';
 import { AccountVerdicts } from '../web/account-verdict';
 import { HealthDetails } from '../web/health';
+import { AlertCenter } from '../web/telemetry';
+import { startServer } from '../src/server';
 
 test('Gateway extracts live 5h/7d quota meters without leaking them into Account records', async () => {
   const now = Date.now();
@@ -200,4 +202,66 @@ test('health engine detects shallow reasoning depth and surfaces 7-day profile a
   expect(html).toContain('思考偏浅');
   expect(html).toContain('412 B');
   expect(html).toContain('safety-buffering');
+});
+
+test('AlertCenter renders Mark all read button when unread alerts exist and strips legacy remark tags from account name', () => {
+  const job = demoHistory();
+  addAccountVerdicts(job);
+  job.alert = 'unread';
+  job.results[0].target.account = 'alice@example.com · Team';
+  job.results[0].target.accountName = '🟠降智';
+  job.changes = [{ resultId: job.results[0].id, to: 'degraded' }];
+
+  const unreadHtml = renderToStaticMarkup(
+    <AlertCenter jobs={[job]} locale="zh-Hans" onRead={async () => {}} onReadAll={async () => {}} />,
+  );
+  expect(unreadHtml).toContain('全部已读');
+  expect(unreadHtml).toContain('alice@example.com · Team');
+  expect(unreadHtml).not.toContain('<strong>🟠降智</strong>');
+
+  const readJob = { ...job, alert: 'read' as const };
+  const readHtml = renderToStaticMarkup(
+    <AlertCenter jobs={[readJob]} locale="zh-Hans" onRead={async () => {}} />,
+  );
+  expect(readHtml).not.toContain('全部已读');
+});
+
+test('POST /api/jobs/ack-all marks all unread jobs as read in one request', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fp-ack-all-'));
+  const uiDir = join(dir, 'ui');
+  await mkdir(uiDir);
+  await writeFile(join(uiDir, 'index.html'), '<head></head>');
+  const jobsDir = join(dir, 'demo-jobs');
+  await mkdir(jobsDir);
+  const first = demoHistory();
+  first.id = 'job-ack-1';
+  first.alert = 'unread';
+  const second = demoHistory();
+  second.id = 'job-ack-2';
+  second.alert = 'unread';
+  await writeFile(join(jobsDir, `${first.id}.json`), JSON.stringify(first));
+  await writeFile(join(jobsDir, `${second.id}.json`), JSON.stringify(second));
+
+  const app = await startServer({ demo: true, dataDir: dir, uiDir, port: 0 });
+  try {
+    const origin = `http://127.0.0.1:${app.port}`;
+    const page = await (await fetch(origin)).text();
+    const { token } = JSON.parse(page.match(/window\.__FINGERPRINT__=(.*?)<\/script>/)![1]);
+    const headers = { authorization: `Bearer ${token}` };
+
+    const res = await fetch(`${origin}/api/jobs/ack-all`, { method: 'POST', headers });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; count: number };
+    expect(body.ok).toBe(true);
+    expect(body.count).toBeGreaterThanOrEqual(2);
+
+    const boot = (await (await fetch(`${origin}/api/bootstrap`, { headers })).json()) as {
+      jobs: { id: string; alert?: string }[];
+    };
+    expect(boot.jobs.find((j) => j.id === 'job-ack-1')?.alert).toBe('read');
+    expect(boot.jobs.find((j) => j.id === 'job-ack-2')?.alert).toBe('read');
+  } finally {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
