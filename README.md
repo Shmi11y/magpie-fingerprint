@@ -1,6 +1,6 @@
 # Model Fingerprint Detector · 指纹检测
 
-[简体中文](README.zh-CN.md) · [Magpie](https://github.com/yetone/magpie) · [lm-detector](https://github.com/Ikaleio/lm-detector)
+[简体中文](README.zh-CN.md) · [npm](https://www.npmjs.com/package/magpie-model-fingerprint) · [Magpie](https://github.com/yetone/magpie) · [lm-detector](https://github.com/Ikaleio/lm-detector)
 
 Check for suspected account degradation in Magpie. Compare individual fingerprints and reasoning tests across accounts, schedule checks and track independent account status badges.
 
@@ -12,21 +12,41 @@ for investigation, not proof of model identity.
 
 ![Fingerprint workspace (explicit demo data)](docs/preview.png)
 
-- **Magpie-native Card Matrix UI**: KPI summary strip, adaptive 1–3 column card & compact list views across `420px`–`4K`, live `5h / 7d` remaining quota progress bars, and full host theme/language sync.
-- **Account status badges, Codex remarks & pool governance**: Colored-dot remarks (`🟠降智` / `🔴限流降智`) beside Codex emails with inline custom note editing, automatic healthy-first pool sorting (`Sync order`), and optional `--for <N>h` auto-quarantine (always retaining ≥1 healthy account).
+- **Magpie-native Card Matrix UI & Smooth Motion**: KPI summary strip, adaptive 1–3 column card & compact list views across `420px`–`4K`, live `5h / 7d` remaining quota progress bars, dedicated **Progress** tab with recent-run switcher, Magpie-style sliding segmented pills, and full host theme/language sync.
+- **All-mode status badges, Codex remarks & pool governance**: Any test mode (Smart check, Fingerprint, Ciallo, reasoning probes, or Custom mix) updates colored-dot remarks (`🟠降智` / `🔴限流降智`) beside Codex emails with inline custom note editing, automatic healthy-first pool sorting (`Sync order`), and optional `--for <N>h` auto-quarantine (always retaining ≥1 healthy account).
 - **Fast operations & diagnostics**: Clickable status-change alerts with one-click **Mark all read**, fine-grained `Degraded` / `Limited` filters, overview sort switching (`Issues / Healthy / Quota`), batch select (retest, mark normal/degraded, exclude/include monitor), Markdown/CSV health summary export, reasoning-depth drop detection, Codex `x-codex-turn-state` / `safety-buffering` headers, and 7-day health profile.
 - **External push alerts**: Optional status-change push to Bark, ntfy, Feishu, WeCom, DingTalk, Discord, or generic Webhooks with one-click test push, degrade-only filtering, and quiet hours.
 - Select up to 24 model/account pairs across providers with editable Codex CLI, Claude Code, OpenCode, Cline or Roo Code header presets, live sample counts, cancellation, route inspection, and local history/backup.
 
 ## Install
 
-Disable the original Fingerprint plugin, then add this GitHub repository from **Plugins** or run the CLI command below. The built assets are included. Requires a current Magpie release with `page.service` support and Bun 1.4.2+.
+> Requires a current Magpie release with `page.service` support and Bun 1.4.2+. If you previously installed the original `magpie-fingerprint` plugin, disable or remove it first to avoid port `4388` conflicts.
+
+### Option 1: Install from Magpie Plugins UI (Recommended)
+
+1. Open Magpie → **Plugins** → **Discover**.
+2. Search for `magpie-model-fingerprint` (if you have a Chinese mirror enabled and the latest release has not synced yet, temporarily toggle off the mirror switch).
+3. Click **Install** and enable the plugin.
+
+### Option 2: Install via CLI (npm)
+
+```sh
+magpie plugin add magpie-model-fingerprint
+```
+
+### Option 3: Install via CLI (GitHub)
 
 ```sh
 magpie plugin add github:Shmi11y/magpie-model-fingerprint
 ```
 
-Open **Model Fingerprint Detector** in the sidebar, or choose **Model Fingerprint Detector** from a provider's menu.
+### Update
+
+```sh
+magpie plugin update
+```
+
+After enabling, open **Model Fingerprint Detector** in the sidebar, or choose **Model Fingerprint Detector** from a provider's menu.
 
 ## Test methods
 

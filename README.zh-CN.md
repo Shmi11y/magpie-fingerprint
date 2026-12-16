@@ -1,6 +1,6 @@
 # 指纹检测
 
-[English](README.md) · [Magpie](https://github.com/yetone/magpie) · [lm-detector](https://github.com/Ikaleio/lm-detector)
+[English](README.md) · [npm](https://www.npmjs.com/package/magpie-model-fingerprint) · [Magpie](https://github.com/yetone/magpie) · [lm-detector](https://github.com/Ikaleio/lm-detector)
 
 在 Magpie 中检测账号是否降智。通过逐次模型指纹比对和推理测试筛查异常，支持多账号对比、自动巡检与独立账号状态标记。
 
@@ -8,21 +8,41 @@
 
 ![检测界面，图中为明确标识的示例数据](docs/preview.png)
 
-- **Magpie 原生卡片矩阵界面**：顶部 4 卡 KPI 摘要、卡片/列表双视图自适应 `420px`–`4K` 窗口宽度、卡片内实时 `5h / 7d` 剩余额度进度条，主题与语言跟随宿主。
-- **Codex 彩色备注、自动排序与可选自动隔离**：检测完成及人工改标后自动同步 `🟠降智 / 🔴限流降智` 备注（支持在详情抽屉内直接编辑手写备注且自动保留标记前缀）、自动将正常号排在 Magpie 账号池上方，并可选通过 `--for <N>h` 临时隔离异常号（强制保留至少 1 个可用号）。
+- **Magpie 原生卡片矩阵界面与流畅动效**：顶部 4 卡 KPI 摘要、卡片/列表双视图自适应 `420px`–`4K` 窗口宽度、卡片内实时 `5h / 7d` 剩余额度进度条、独立「检测进度」标签页与最近任务切换条、全站 Magpie 风格滑动切换动效，主题与语言跟随宿主。
+- **全模式直通打标、Codex 彩色备注与账号池治理**：任意检测模式（智能检测、模型指纹、Ciallo 快测、推理单题与自由组合）及人工改标均自动同步 `🟠降智 / 🔴限流降智` 备注（支持在详情抽屉内直接编辑手写备注且自动保留标记前缀）、自动将正常号排在 Magpie 账号池上方，并可选通过 `--for <N>h` 临时隔离异常号（强制保留至少 1 个可用号）。
 - **高频运营提效与深度诊断**：状态变化通知支持「全部已读」与点击直达账号详情；总览支持 `降智 / 限流降智` 细分筛选、`异常优先 / 正常优先 / 额度优先` 排序、批量操作（复测/改标/排除巡检）与一键复制 Markdown / 导出 CSV 健康汇总；支持同组思考深度退化检测、Codex 诊断头采集与 7 天健康档案。
 - **外部状态变化推送**：可选配置 Bark / ntfy / 飞书 / 企微 / 钉钉 / Discord / 通用 Webhook，支持一键测试推送、仅推恶化过滤与夜间免打扰时段。
 - 一批最多选择 24 个「模型 + 账号」组合，支持 Codex CLI、Claude Code、OpenCode、Cline、Roo Code 可编辑请求头预设，保留本地历史、备份与 JSON 导出。
 
 ## 安装
 
-安装前先停用原版 Fingerprint，再在 Magpie 的「插件」中添加本 GitHub 仓库。项目已包含构建产物。
+> 需要支持 `page.service` 的当前 Magpie 版本和 Bun 1.4.2+。如果之前装过原版 `magpie-fingerprint`，请先停用或卸载原版，避免端口 `4388` 冲突。
+
+### 方式一：在 Magpie 插件页搜索安装（推荐）
+
+1. 打开 Magpie → 顶部「**插件**」→「**发现**」；
+2. 搜索 `magpie-model-fingerprint`（如开启了「国内镜像」且新版尚未同步，可先临时关闭国内镜像开关）；
+3. 点击「**安装**」并启用即可。
+
+### 方式二：命令行通过 npm 安装
+
+```sh
+magpie plugin add magpie-model-fingerprint
+```
+
+### 方式三：命令行通过 GitHub 仓库安装
 
 ```sh
 magpie plugin add github:Shmi11y/magpie-model-fingerprint
 ```
 
-需要支持 `page.service` 的当前 Magpie 版本和 Bun 1.4.2+。启用后，从侧栏「指纹检测」或 provider 菜单「检测指纹」进入。
+### 更新插件
+
+```sh
+magpie plugin update
+```
+
+启用后，从侧栏「**指纹检测**」或供应商菜单「**检测指纹**」进入（更新后在 Magpie 窗口按 `Ctrl+R` 或点右上角 `↻` 刷新即可加载最新界面）。
 
 ## 检测方式
 
