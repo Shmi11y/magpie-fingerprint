@@ -429,6 +429,64 @@ test('Ciallo quick checks mark no-reply as rate-limited (🔴限流降智) and n
   const quotaFail = makeCiallo('', 'failed', 'HTTP 429: insufficient_quota');
   expect(quotaFail.results[0].verdict).toMatchObject({ automatic: 'failed', failure: 'quota' });
   expect(markFor(quotaFail.results[0])).toBeUndefined();
+
+  // Any test mode passing clears prior abnormal remark and marks normal; single reasoning/combo tests also update badges directly.
+  const cialloPass = makeCiallo('Ciallo～(∠・ω< )⌒☆');
+  expect(markFor(cialloPass.results[0])).toBe('normal');
+  await syncAliases(cialloPass, accCopy, [], command);
+  expect(alias).toBe('');
+
+  const makeProbe = (method: 'carwash' | 'pelican', reply: string) => {
+    const job = createJob(
+      {
+        method,
+        targets: [{ model: model.id, account: id }],
+        api: 'auto',
+        effort: 'default',
+        serviceTier: 'default',
+        strict: false,
+        targetParallel: 1,
+        sampleParallel: 1,
+        deadlineSeconds: 30,
+      },
+      [model],
+      'test',
+      accounts,
+    );
+    job.state = 'completed';
+    const r = job.results[0];
+    r.state = 'completed';
+    r.samples = [
+      {
+        state: 'complete',
+        text: reply,
+        raw_text: reply,
+        count: 1,
+        expected_count: 1,
+        first_byte_ms: 1,
+        response_model: 'wanted',
+        response_id: 'p1',
+        error: null,
+      },
+    ];
+    r.provenance = [{ session: 'p1', requestedModel: model.id, sentAt: Date.now() }];
+    addAccountVerdicts(job);
+    return job;
+  };
+
+  const carwashFail = makeProbe('carwash', '走路去');
+  expect(markFor(carwashFail.results[0])).toBe('degraded');
+  await syncAliases(carwashFail, accCopy, [], command);
+  expect(alias).toBe('🟠降智');
+
+  const carwashPass = makeProbe('carwash', '开车');
+  expect(markFor(carwashPass.results[0])).toBe('normal');
+  await syncAliases(carwashPass, accCopy, [], command);
+  expect(alias).toBe('');
+
+  // Visual-only probes still stay manual (no auto badge).
+  const visualOnly = makeProbe('pelican', '<svg></svg>');
+  expect(markFor(visualOnly.results[0])).toBeUndefined();
 });
 
 test('syncCodexOrder places non-degraded accounts first, degraded middle, limited last, preserving disabled accounts', async () => {

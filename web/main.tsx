@@ -53,6 +53,8 @@ import { signals } from './monitor-evidence';
 import { ProviderPicker, resolveProvider } from './provider-picker';
 import { ACCOUNT_MONITOR_ID } from '../src/types';
 import { MonitorSettings, type MonitorAction } from './monitor-settings';
+import { stripLegacyLabel } from './badge';
+import { useSlidingThumb } from './motion';
 import { AccountVerdicts, VerdictBadge, VerdictEditor, VerdictEvidence } from './account-verdict';
 import { localeFor, type Locale } from './locale';
 import './vendor/magpie-ui.css';
@@ -213,7 +215,7 @@ const stateLabel = (t: Text, state: string) =>
   })[state] || state;
 const localize = (t: Text, hans: string, hant: string, english: string) =>
   t.locale === 'en' ? english : t.locale === 'zh-Hant' ? hant : hans;
-const sections = ['accounts', 'manual', 'detect', 'history', 'about'] as const;
+const sections = ['accounts', 'manual', 'detect', 'progress', 'history', 'about'] as const;
 
 function App() {
   const [lang, setLang] = useState<Locale>(() => {
@@ -243,6 +245,7 @@ function App() {
   const stopQueue = useRef(false);
   const [batchProgress, setBatchProgress] = useState('');
   const [statusProvider, setStatusProvider] = useState('');
+  const [progressJobId, setProgressJobId] = useState<string>();
   const [focusAccount, setFocusAccount] = useState<{
     account: string;
     model?: string;
@@ -567,8 +570,10 @@ function App() {
         setHeaderPresetId('');
       }
       setJob(j);
+      setProgressJobId(j.id);
       setHistory((h) => [j, ...h.filter((x) => x.id !== j.id)]);
       setExpanded(j.results[0]?.id || null);
+      if (!plan) setSection('progress');
     } catch (e) {
       setError(String(e));
     } finally {
@@ -628,6 +633,7 @@ function App() {
         });
         updatesEpoch.current++;
         setJob(j);
+        setProgressJobId(j.id);
         setHistory((h) => [j, ...h.filter((x) => x.id !== j.id)]);
         if (i + 1 < count) {
           while (!terminal(j.state) && !stopQueue.current && pageMounted.current) {
@@ -775,6 +781,7 @@ function App() {
   const titles = {
     detect: localize(t, '自动检测', '自動檢測', 'Automatic tests'),
     manual: localize(t, '手动检测', '手動檢測', 'Manual test'),
+    progress: localize(t, '检测进度', '檢測進度', 'Progress'),
     accounts: localize(t, '总览', '總覽', 'Overview'),
     history: t.history,
     about: t.about,
@@ -794,6 +801,16 @@ function App() {
       : monitor
         ? localize(t, '自动检测已暂停', '自動檢測已暫停', 'Paused')
         : localize(t, '设置自动检测', '設定自動檢測', 'Set up monitoring');
+  const navThumb = useSlidingThumb<HTMLElement>('.opt.on', [
+    section,
+    lang,
+    Boolean(activeJob || monitorRunning),
+  ]);
+  const scopeThumb = useSlidingThumb<HTMLDivElement>('button[aria-pressed="true"]', [
+    allAccounts,
+    lang,
+    section,
+  ]);
   return (
     <div className={`app-shell ${embedded ? 'embedded' : 'standalone'}`}>
       <div className="page-tools">
@@ -805,7 +822,8 @@ function App() {
           </div>
         </div>
         <nav
-          className="segs"
+          ref={navThumb.ref}
+          className={'segs' + (navThumb.hasThumb ? ' has-thumb' : '')}
           aria-label={localize(t, '指纹检测视图', '指紋檢測檢視', 'Fingerprint views')}
           role="tablist"
           onKeyDown={(e) => {
@@ -829,6 +847,7 @@ function App() {
             }
           }}
         >
+          {navThumb.style && <span className="seg-thumb" style={navThumb.style} aria-hidden="true" />}
           {sections.map((id) => (
             <button
               key={id}
@@ -841,8 +860,8 @@ function App() {
               onClick={() => setSection(id)}
             >
               {titles[id]}
-              {id === 'history' && history.length > 0 && (
-                <span className="tab-count">{history.length}</span>
+              {id === 'progress' && (activeJob || monitorRunning) && (
+                <span className="tab-live-dot" aria-hidden="true" />
               )}
             </button>
           ))}
@@ -1002,43 +1021,153 @@ function App() {
             </div>
           </div>
         )}
-        {section === 'history' ? (
-          <History
-            onRestore={load}
-            retentionDays={boot?.retentionDays ?? 0}
-            onRetry={(j, targets) => quickTest(targets, j.config.method ?? 'fingerprint', j.config)}
-            history={history}
-            t={t}
-            onCancel={cancel}
-            onDownload={download}
-            onDelete={deleteJob}
-            onClear={clearHistory}
-            clearingHistory={clearingHistory || starting || monitorRunning}
-            onVerdict={changeVerdict}
-          />
+        {section === 'progress' ? (
+          (() => {
+            const current =
+              (progressJobId ? history.find((j) => j.id === progressJobId) : undefined) ??
+              activeJob ??
+              job ??
+              history[0];
+            const recent = history.slice(0, 6);
+            return (
+              <div className="progress-page view-stage" key="progress">
+                {recent.length > 1 && (
+                  <div className="progress-switcher" role="tablist" aria-label={titles.progress}>
+                    {recent.map((item) => {
+                      const running = !terminal(item.state);
+                      const doneCount = item.results.filter((r) => terminal(r.state)).length;
+                      const selectedItem = current?.id === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className={'progress-pill' + (selectedItem ? ' on' : '') + (running ? ' is-live' : '')}
+                          onClick={() => {
+                            setProgressJobId(item.id);
+                            setExpanded(item.results[0]?.id || null);
+                          }}
+                        >
+                          <span className={'progress-dot ' + item.state} aria-hidden="true" />
+                          <span>{methodLabel(item.config.method, t.locale)}</span>
+                          <small>
+                            {doneCount}/{item.results.length}
+                          </small>
+                          <small>
+                            {new Date(item.createdAt).toLocaleTimeString(t.locale, {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              hour12: false,
+                            })}
+                          </small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {current ? (
+                  <div id="current-results">
+                    <JobView
+                      key={current.id}
+                      job={current}
+                      t={t}
+                      expanded={expanded}
+                      setExpanded={setExpanded}
+                      onCancel={() => cancel(current.id)}
+                      onDownload={() => download(current.id)}
+                      onVerdict={(id, status) => changeVerdict(current.id, id, status)}
+                    />
+                  </div>
+                ) : (
+                  <section className="panel progress-empty">
+                    <h2>{titles.progress}</h2>
+                    <p className="muted-line">
+                      {localize(
+                        t,
+                        '当前暂无进行中或近期的检测任务。发起一次检测后，这里会实时展示采样进度、提示词与逐条结果。',
+                        '目前暫無進行中或近期的檢測任務。發起一次檢測後，這裡會即時展示取樣進度、提示詞與逐條結果。',
+                        'No active or recent detection runs yet. Start a run from Overview or Manual test to follow live sampling progress here.',
+                      )}
+                    </p>
+                    <div className="lab-flex">
+                      <button
+                        type="button"
+                        className="primary-button"
+                        onClick={() => setSection('accounts')}
+                      >
+                        {localize(t, '前往总览', '前往總覽', 'Go to Overview')}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => setSection('manual')}
+                      >
+                        {localize(t, '去手动检测', '去手動檢測', 'Open Manual test')}
+                      </button>
+                    </div>
+                  </section>
+                )}
+              </div>
+            );
+          })()
+        ) : section === 'history' ? (
+          <div className="view-stage" key="history">
+            <History
+              onRestore={load}
+              retentionDays={boot?.retentionDays ?? 0}
+              onRetry={(j, targets) => quickTest(targets, j.config.method ?? 'fingerprint', j.config)}
+              history={history}
+              t={t}
+              onCancel={cancel}
+              onDownload={download}
+              onDelete={deleteJob}
+              onClear={clearHistory}
+              clearingHistory={clearingHistory || starting || monitorRunning}
+              onVerdict={changeVerdict}
+            />
+          </div>
         ) : section === 'about' ? (
-          <About
-            t={t}
-            version={boot?.version ?? buildVersion}
-            boot={boot}
-            checkingBank={checkingBank}
-            starting={starting}
-            onCheckBank={() => void checkBank(true)}
-          />
+          <div className="view-stage" key="about">
+            <About
+              t={t}
+              version={boot?.version ?? buildVersion}
+              boot={boot}
+              checkingBank={checkingBank}
+              starting={starting}
+              onCheckBank={() => void checkBank(true)}
+            />
+          </div>
         ) : section === 'accounts' ? (
           boot && (
-            <>
+            <div className="view-stage" key="accounts">
               {activeJob && (
                 <div className="lab-flex quick-progress" role="status">
                   <span>
                     {batchProgress} {t.running} ·{' '}
                     {activeJob.results.filter((r) => terminal(r.state)).length} /{' '}
-                    {activeJob.results.length} ·{' '}
-                    {activeJob.results.find((r) => r.state === 'running')?.target.accountName}
+                    {activeJob.results.length}
+                    {(() => {
+                      const rt = activeJob.results.find((r) => r.state === 'running')?.target;
+                      const label = rt
+                        ? stripLegacyLabel(rt.accountName || '') || rt.account
+                        : '';
+                      return label ? ' · ' + label : '';
+                    })()}
                   </span>
-                  <button className="secondary-button" onClick={() => void cancel(activeJob.id)}>
-                    {localize(t, '停止检测', '停止檢測', 'Stop')}
-                  </button>
+                  <div className="lab-flex">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => {
+                        setProgressJobId(activeJob.id);
+                        setSection('progress');
+                      }}
+                    >
+                      {localize(t, '查看进度', '查看進度', 'View progress')}
+                    </button>
+                    <button className="secondary-button" onClick={() => void cancel(activeJob.id)}>
+                      {localize(t, '停止检测', '停止檢測', 'Stop')}
+                    </button>
+                  </div>
                 </div>
               )}
               {showComparison && <Comparison jobs={history} locale={t.locale} open />}
@@ -1136,18 +1265,22 @@ function App() {
                   <ResultRow r={result} demo={demo} t={t} expanded toggle={close} />
                 )}
               />
-            </>
+            </div>
           )
         ) : section === 'manual' ? (
-          <div className="manual-workspace">
+          <div className="manual-workspace view-stage" key="manual">
             <section className="list monitor-settings">
               <header className="monitor-header">
                 <div>
                   <div
-                    className="test-scope"
+                    ref={scopeThumb.ref}
+                    className={'test-scope' + (scopeThumb.hasThumb ? ' has-thumb' : '')}
                     role="group"
                     aria-label={tr('检测范围', '檢測範圍', 'Test scope')}
                   >
+                    {scopeThumb.style && (
+                      <span className="seg-thumb" style={scopeThumb.style} aria-hidden="true" />
+                    )}
                     <button
                       type="button"
                       aria-pressed={allAccounts}
@@ -1752,14 +1885,18 @@ function JobView({
           .filter((r) => r.state === 'running')
           .map((r) => (
             <div className="lab-live" key={r.id}>
-              <strong>
-                {r.target.accountName || r.target.account} · {r.target.model}
-              </strong>
-              {probe ? (
-                <span>
-                  {methodLabel(job.config.method, t.locale)} · {stateLabel(t, r.state)}
-                </span>
-              ) : (
+              <div className="lab-live-head">
+                <strong>
+                  {stripLegacyLabel(r.target.accountName || '') || r.target.account} ·{' '}
+                  {r.target.model}
+                </strong>
+                {probe && (
+                  <span>
+                    {methodLabel(job.config.method, t.locale)} · {stateLabel(t, r.state)}
+                  </span>
+                )}
+              </div>
+              {!probe && (
                 <div className="sample-grid">
                   {r.samples.map((sample, i) => (
                     <div key={i} className="sample-tile">
@@ -1898,7 +2035,8 @@ function targetKey(target: Target) {
 
 function targetAccountLabel(t: Text, account?: string, name?: string) {
   if (!account) return localize(t, '自动路由', '自動路由', 'Automatic routing');
-  return name && name !== account ? `${name} (${account})` : account;
+  const clean = name ? stripLegacyLabel(name) : '';
+  return clean && clean !== account ? `${clean} (${account})` : account;
 }
 
 function ResultRow({
@@ -2618,9 +2756,9 @@ function About({
       title: localize(t, '异常自动标记', '異常自動標記', 'Automatic flags'),
       desc: localize(
         t,
-        '指纹不符或 Ciallo 无颜文字标为 🟠降智；不回复或采样失败标为 🔴限流降智（无额度除外）。',
-        '指紋不符或 Ciallo 無顏文字標為 🟠降智；不回覆或取樣失敗標為 🔴限流降智（無額度除外）。',
-        'Fingerprint mismatch or Ciallo without kaomoji flags 🟠降智; no reply or failure flags 🔴限流降智.',
+        '任意模式正常/通过均自动标为正常并清除前缀；异常/未通过标为 🟠降智；不回复或失败标为 🔴限流降智（无额度除外）。',
+        '任意模式正常/通過均自動標為正常並清除前綴；異常/未通過標為 🟠降智；不回覆或失敗標為 🔴限流降智（無額度除外）。',
+        'Any test mode updates badges directly: pass/normal clears abnormal tags, mismatches/misses flag 🟠降智, and failures flag 🔴限流降智.',
       ),
     },
     {

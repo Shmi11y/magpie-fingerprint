@@ -6,6 +6,7 @@ import { ComparisonNote, signals, pct } from './monitor-evidence';
 import type { Locale } from './locale';
 import { methodLabel } from './method';
 import { stripLegacyLabel } from './badge';
+import { useSlidingThumb } from './motion';
 
 export { seriesByAccount, type Point } from '../src/evidence';
 const lang = (l: Locale) => (cn: string, tw: string, en: string) =>
@@ -86,6 +87,7 @@ export function Trend({
 }) {
   const [days, setDays] = useState(0);
   const [picked, setPicked] = useState<string>();
+  const rangeThumb = useSlidingThumb<HTMLDivElement>('button[aria-pressed="true"]', [days, locale]);
   const tr = lang(locale);
   const cutoff = Date.now() - days * 86400000;
   const data = points.filter((p) => !days || Date.parse(p.job.createdAt) >= cutoff);
@@ -102,7 +104,13 @@ export function Trend({
           {tr('次检测', '次檢測', 'checks')} · {anomalies.length}{' '}
           {tr('次疑似降智', '次疑似降智', 'suspected')}
         </strong>
-        <div className="lab-ranges">
+        <div
+          ref={rangeThumb.ref}
+          className={'lab-ranges' + (rangeThumb.hasThumb ? ' has-thumb' : '')}
+        >
+          {rangeThumb.style && (
+            <span className="seg-thumb" style={rangeThumb.style} aria-hidden="true" />
+          )}
           {[1, 7, 30, 0].map((n) => (
             <button type="button" key={n} aria-pressed={days === n} onClick={() => setDays(n)}>
               {n ? (n === 1 ? '24 h' : n + tr(' 天', ' 天', ' d')) : tr('全部', '全部', 'All')}

@@ -24,9 +24,31 @@ export function markFor(r: TargetResult): Badge | undefined {
     return;
   if (v.automatic === 'failed' || r.state === 'failed') return 'limited';
   if (v.automatic === 'degraded') return 'degraded';
-  // A quick greeting or question alone cannot clear a prior fingerprint warning.
-  if (v.automatic === 'normal' && v.sampleLeaders?.length === 3 && v.sampleLeaders.every(Boolean))
-    return 'normal';
+  if (v.automatic === 'normal') return 'normal';
+  if (v.probe === 'missed') return 'degraded';
+  if (v.probe === 'passed') return 'normal';
+  if (r.strategy === 'combo' && r.steps?.length) {
+    if (r.steps.some((s) => s.verdict?.automatic === 'failed' || s.state === 'failed'))
+      return 'limited';
+    if (
+      r.steps.some(
+        (s) =>
+          s.verdict?.automatic === 'degraded' ||
+          s.verdict?.probe === 'missed' ||
+          (s.grade && s.grade.score < 100),
+      )
+    )
+      return 'degraded';
+    if (
+      r.steps.some(
+        (s) =>
+          s.verdict?.automatic === 'normal' ||
+          s.verdict?.probe === 'passed' ||
+          (s.grade && s.grade.score === 100),
+      )
+    )
+      return 'normal';
+  }
 }
 
 const key = (a: Pick<Account, 'provider' | 'id'>) =>

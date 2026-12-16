@@ -72,6 +72,7 @@ body {
 }
 
 .app-shell .page-tools .segs {
+  position: relative;
   display: inline-flex;
   align-self: auto;
   background: var(--seg-track);
@@ -81,6 +82,8 @@ body {
 }
 
 .app-shell .page-tools .segs .opt {
+  position: relative;
+  z-index: 1;
   min-height: 25px;
   padding: 0 10px;
   border-radius: 6px;
@@ -90,8 +93,16 @@ body {
   text-align: center;
   gap: 5px;
   color: var(--ctl-fg);
+  background: transparent;
   cursor: pointer;
-  transition: background 0.14s var(--ease), color 0.14s var(--ease);
+  transition:
+    color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.14s var(--ease),
+    transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app-shell .page-tools .segs .opt:active {
+  transform: scale(0.97);
 }
 
 .app-shell .page-tools .segs .opt.on {
@@ -100,9 +111,30 @@ body {
   box-shadow: var(--seg-edge);
 }
 
+.app-shell .page-tools .segs.has-thumb .opt.on {
+  background: transparent;
+  box-shadow: none;
+}
+
 .app-shell .page-tools .segs .opt:not(.on):hover {
   background: color-mix(in srgb, var(--fg) 5%, transparent);
   color: var(--fg);
+}
+
+.seg-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 6px;
+  background: var(--seg-thumb);
+  box-shadow: var(--seg-edge);
+  pointer-events: none;
+  will-change: transform, width;
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .app-shell .page-tools .tab-count {
@@ -112,6 +144,27 @@ body {
   color: var(--ctl-fg);
   font-size: 10.5px;
   line-height: 15px;
+}
+
+.app-shell .page-tools .tab-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--green) 24%, transparent);
+  animation: fp-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes fp-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
 }
 
 .app-shell .page-tools .page-status {
@@ -126,7 +179,7 @@ body {
   flex-basis: auto;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 760px) {
   .app-shell .page-tools {
     gap: 6px 8px;
   }
@@ -629,6 +682,7 @@ body {
 }
 
 .view-mode-switch {
+  position: relative;
   display: inline-flex;
   flex-shrink: 0;
   padding: 2px;
@@ -637,7 +691,13 @@ body {
   gap: 2px;
 }
 
+.view-mode-switch .seg-thumb {
+  border-radius: 5px;
+}
+
 .view-mode-switch button {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   height: 24px;
@@ -646,8 +706,15 @@ body {
   font-size: 11.5px;
   white-space: nowrap;
   color: var(--ctl-fg);
+  background: transparent;
   cursor: pointer;
-  transition: background 0.14s var(--ease), color 0.14s var(--ease);
+  transition:
+    color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.view-mode-switch button:active {
+  transform: scale(0.96);
 }
 
 .view-mode-switch button.on {
@@ -655,6 +722,11 @@ body {
   color: var(--fg);
   font-weight: 500;
   box-shadow: var(--seg-edge);
+}
+
+.view-mode-switch.has-thumb button.on {
+  background: transparent;
+  box-shadow: none;
 }
 
 .account-verdicts .lab-stats {
@@ -1514,6 +1586,7 @@ body {
 }
 
 .test-scope {
+  position: relative;
   display: inline-flex;
   padding: 2px;
   border-radius: 8px;
@@ -1522,7 +1595,13 @@ body {
   border: 0;
 }
 
+.test-scope .seg-thumb {
+  border-radius: 6px;
+}
+
 .test-scope button {
+  position: relative;
+  z-index: 1;
   padding: 4px 12px;
   border-radius: 6px;
   border: 0;
@@ -1531,12 +1610,69 @@ body {
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
+  transition:
+    color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.test-scope button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .test-scope button[aria-pressed='true'] {
   background: var(--seg-thumb);
   color: var(--fg);
   box-shadow: var(--seg-edge);
+}
+
+.test-scope.has-thumb button[aria-pressed='true'] {
+  background: transparent;
+  box-shadow: none;
+}
+
+.lab-ranges {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--seg-track);
+  gap: 2px;
+}
+
+.lab-ranges .seg-thumb {
+  border-radius: 5px;
+}
+
+.lab-ranges button {
+  position: relative;
+  z-index: 1;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--ctl-fg);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lab-ranges button:active {
+  transform: scale(0.96);
+}
+
+.lab-ranges button[aria-pressed='true'] {
+  background: var(--seg-thumb);
+  color: var(--fg);
+  box-shadow: var(--seg-edge);
+}
+
+.lab-ranges.has-thumb button[aria-pressed='true'] {
+  background: transparent;
+  box-shadow: none;
 }
 
 .config-panel,
@@ -1965,4 +2101,221 @@ body {
   border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
   background: color-mix(in srgb, var(--accent-soft) 50%, var(--card));
   margin-bottom: 12px;
+}
+
+.progress-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.progress-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.progress-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg-2);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.12s var(--ease), border-color 0.12s var(--ease);
+}
+
+.progress-pill:hover {
+  background: var(--pill);
+  color: var(--fg);
+}
+
+.progress-pill.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--card));
+  color: var(--fg);
+}
+
+.progress-pill small {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.progress-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.progress-dot.running,
+.progress-dot.queued {
+  background: var(--accent);
+}
+
+.progress-dot.completed {
+  background: var(--green);
+}
+
+.progress-dot.failed {
+  background: var(--red);
+}
+
+.progress-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px 22px;
+  border-radius: var(--m-radius-card);
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+
+.progress-empty h2 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.lab-live-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.lab-live-head span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ---------- Magpie-Style Motion & Micro-Interactions ---------- */
+@keyframes fp-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fp-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes fp-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fp-slide-down {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.view-stage {
+  animation: fp-view-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.overview-side .account-panel {
+  animation: fp-drawer-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.app-menu-list {
+  transform-origin: top center;
+  animation: fp-pop-in 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lab-alerts[open] .alert-panel {
+  transform-origin: top right;
+  animation: fp-pop-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.batch-bar,
+.quick-progress,
+.compare-panel {
+  animation: fp-slide-down 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.primary-button:active:not(:disabled),
+.secondary-button:active:not(:disabled),
+.ghost-button:active:not(:disabled),
+.app-menu-trigger:active:not(:disabled),
+.account-verdicts .sub-tool-btn:active:not(:disabled),
+.account-verdicts .lab-stats button:active:not(:disabled),
+.progress-pill:active,
+.page-status .icon-button:active,
+.page-status .lab-alerts summary:active {
+  transform: scale(0.97);
+}
+
+.kpi-card,
+.mode-card,
+.status-list.view-cards .status-item {
+  transition:
+    border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kpi-card:active,
+.mode-card:active {
+  transform: scale(0.985);
+}
+
+.progress-track i,
+.card-meter-track i {
+  transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seg-thumb,
+  .view-stage,
+  .overview-side .account-panel,
+  .app-menu-list,
+  .lab-alerts[open] .alert-panel,
+  .batch-bar,
+  .quick-progress,
+  .compare-panel,
+  .tab-live-dot {
+    animation: none !important;
+    transition: none !important;
+  }
+  .primary-button,
+  .secondary-button,
+  .ghost-button,
+  .kpi-card,
+  .mode-card,
+  .status-list.view-cards .status-item,
+  .progress-pill {
+    transition: none !important;
+    transform: none !important;
+  }
 }
