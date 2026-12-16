@@ -20,8 +20,7 @@ jobs:
           bun-version: '1.4.4'
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          registry-url: 'https://registry.npmjs.org'
+          node-version: '24'
       - run: bun install --frozen-lockfile --ignore-scripts --registry https://registry.npmjs.org
       - run: bun run check
       - name: Verify package version matches tag
@@ -34,6 +33,4 @@ jobs:
             exit 1
           fi
       - name: Publish package to npm
-        run: npm publish --provenance --access public --ignore-scripts
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public --ignore-scripts --registry https://registry.npmjs.org/
