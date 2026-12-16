@@ -79,12 +79,14 @@
     "type": "git",
     "url": "https://github.com/Shmi11y/magpie-model-fingerprint.git"
   },
-  "author": "KaranocaVe (https://github.com/KaranocaVe)",
+  "author": "Shmi11y (https://github.com/Shmi11y)",
   "homepage": "https://github.com/Shmi11y/magpie-model-fingerprint#readme",
   "keywords": [
     "magpie",
     "magpie-page",
     "magpie-plugin",
+    "opencode",
+    "opencode-plugin",
     "llm",
     "fingerprint",
     "model-detection"
