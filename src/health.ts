@@ -1,6 +1,6 @@
 import { observed, profile, type Point } from './evidence';
 import { failureCauses, saw429 } from './failure';
-import type { Job, TargetResult } from './types';
+import type { Account, Job, TargetResult } from './types';
 
 export const healthFlags = ['frequent429', 'persistentLoad', 'slow'] as const;
 export type HealthFlag = (typeof healthFlags)[number];
@@ -196,3 +196,124 @@ export function accountHealth(
   };
 }
 export type Health = ReturnType<typeof accountHealth>;
+
+export type AccountStability = {
+  id: string;
+  name: string;
+  total: number;
+  healthy: number;
+  degraded: number;
+  failed: number;
+  rate: number;
+  rate429: number;
+};
+
+export type PoolStabilityReport = {
+  windowDays: number;
+  ranking: AccountStability[];
+  hourlyIssues: number[];
+  peakHour?: number;
+  peakCount: number;
+  totalIssues: number;
+};
+
+export function poolStabilityReport(
+  jobs: Job[],
+  accounts: Account[],
+  provider: string,
+  windowDays = 7,
+  now = Date.now(),
+): PoolStabilityReport {
+  const cutoff = windowDays > 0 ? now - windowDays * day : 0;
+  const hourlyIssues = Array<number>(24).fill(0);
+  const byAccount = new Map<
+    string,
+    {
+      name: string;
+      seenRounds: Set<string>;
+      healthy: number;
+      degraded: number;
+      failed: number;
+      rate429: number;
+    }
+  >();
+  for (const a of accounts) {
+    if (a.provider !== provider) continue;
+    byAccount.set(a.id, {
+      name: a.name,
+      seenRounds: new Set(),
+      healthy: 0,
+      degraded: 0,
+      failed: 0,
+      rate429: 0,
+    });
+  }
+  for (const job of jobs) {
+    if (job.demo || job.state === 'cancelled' || job.state === 'interrupted') continue;
+    const ts = Date.parse(job.createdAt);
+    if (!Number.isFinite(ts) || (cutoff && ts < cutoff)) continue;
+    const hour = new Date(ts).getHours();
+    const roundKey = job.roundId ?? job.id;
+    for (const r of job.results) {
+      if (!r.target.account || r.target.model.split('/')[0] !== provider) continue;
+      if (r.skip || r.state === 'cancelled' || r.quota?.state === 'empty') continue;
+      const v = r.verdict;
+      if (!v || v.failure === 'quota' || failureCauses(r).includes('quota')) continue;
+      let stat = byAccount.get(r.target.account);
+      if (!stat) {
+        stat = {
+          name: r.target.accountName || r.target.account,
+          seenRounds: new Set(),
+          healthy: 0,
+          degraded: 0,
+          failed: 0,
+          rate429: 0,
+        };
+        byAccount.set(r.target.account, stat);
+      }
+      const dedupeKey = `${roundKey}:${r.target.model}`;
+      if (stat.seenRounds.has(dedupeKey)) continue;
+      stat.seenRounds.add(dedupeKey);
+      const status = v.override?.status ?? v.automatic;
+      const isHealthy = status === 'normal' || (!v.override && v.probe === 'passed');
+      const isDegraded = status === 'degraded' || (!v.override && v.probe === 'missed');
+      const isFailed = status === 'failed' || r.state === 'failed';
+      if (isHealthy) stat.healthy++;
+      else if (isDegraded) {
+        stat.degraded++;
+        hourlyIssues[hour]++;
+      } else if (isFailed) {
+        stat.failed++;
+        hourlyIssues[hour]++;
+      }
+      if (saw429(r)) stat.rate429++;
+    }
+  }
+  const ranking: AccountStability[] = [];
+  for (const [id, s] of byAccount) {
+    const total = s.healthy + s.degraded + s.failed;
+    if (!total) continue;
+    ranking.push({
+      id,
+      name: s.name,
+      total,
+      healthy: s.healthy,
+      degraded: s.degraded,
+      failed: s.failed,
+      rate: Math.round((s.healthy * 100) / total),
+      rate429: s.rate429,
+    });
+  }
+  ranking.sort((a, b) => b.rate - a.rate || b.total - a.total || a.rate429 - b.rate429);
+  let peakHour: number | undefined;
+  let peakCount = 0;
+  let totalIssues = 0;
+  for (let h = 0; h < 24; h++) {
+    totalIssues += hourlyIssues[h];
+    if (hourlyIssues[h] > peakCount) {
+      peakCount = hourlyIssues[h];
+      peakHour = h;
+    }
+  }
+  return { windowDays, ranking, hourlyIssues, peakHour, peakCount, totalIssues };
+}

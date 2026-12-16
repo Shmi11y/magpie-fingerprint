@@ -574,6 +574,18 @@ export function MonitorSettings({
                   'Quarantined Codex accounts pause temporarily via Magpie and auto-resume upon recovery or expiry. Always keeps at least 1 active account.',
                 )}
               </div>
+              <label className="policy-alert">
+                <input
+                  type="checkbox"
+                  checked={Boolean(policy.quotaRecheck)}
+                  onChange={(e) => setLimits({ ...policy, quotaRecheck: e.target.checked })}
+                />
+                {tr(
+                  '额度恢复或隔离到期后自动补测一次（在允许时段和每日轮数内自动复测因无额度跳过或刚解除隔离的账号）',
+                  '額度恢復或隔離到期後自動補測一次（在允許時段和每日輪數內自動複測因無額度略過或剛解除隔離的帳號）',
+                  'Auto-recheck once after quota reset or quarantine expiry (within active window and daily cap)',
+                )}
+              </label>
             </details>
             <details className="monitor-advanced plan-group">
               <summary>

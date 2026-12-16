@@ -1,8 +1,14 @@
 import { StatusBadge, stripLegacyLabel } from './badge';
 import { seriesByAccount, Trend, score, statusOf } from './telemetry';
-import { accountHealth, performanceByResult, healthFlags, type HealthFlag } from '../src/health';
+import {
+  accountHealth,
+  performanceByResult,
+  poolStabilityReport,
+  healthFlags,
+  type HealthFlag,
+} from '../src/health';
 import { HealthCells, HealthDetails, HealthRules, healthLabels } from './health';
-import { MagnifyingGlass, CaretDown } from '@phosphor-icons/react';
+import { MagnifyingGlass, CaretDown, Copy, Check } from '@phosphor-icons/react';
 import { useMemo, useState, useEffect, useRef } from 'react';
 import type { MonitorPolicy } from '../src/monitor-policy';
 import { accountKey } from '../src/account-monitor';
@@ -523,8 +529,21 @@ export function AccountVerdicts({
   const [remarkDraft, setRemarkDraft] = useState('');
   const [remarkBusy, setRemarkBusy] = useState(false);
   const [remarkError, setRemarkError] = useState('');
+  const [showInsights, setShowInsights] = useState(false);
+  const [insightDays, setInsightDays] = useState<7 | 30>(7);
+  const [copiedId, setCopiedId] = useState('');
+  const [flippingId, setFlippingId] = useState('');
   const lastFocusSeq = useRef(0);
   const viewThumb = useSlidingThumb<HTMLDivElement>('button.on', [viewMode, locale]);
+  const insightThumb = useSlidingThumb<HTMLDivElement>('button[aria-pressed="true"]', [
+    insightDays,
+    showInsights,
+    locale,
+  ]);
+  const stability = useMemo(
+    () => (showInsights && provider ? poolStabilityReport(jobs, members, provider, insightDays) : null),
+    [showInsights, jobs, members, provider, insightDays],
+  );
   const switchView = (mode: 'cards' | 'list') => {
     setViewMode(mode);
     try {
@@ -1133,6 +1152,15 @@ export function AccountVerdicts({
           )}
           <button
             type="button"
+            className={'sub-tool-btn' + (showInsights ? ' is-on' : '')}
+            aria-pressed={showInsights}
+            disabled={!jobs.length}
+            onClick={() => setShowInsights((v) => !v)}
+          >
+            {tr('稳定度', '穩定度', 'Stability')}
+          </button>
+          <button
+            type="button"
             className={'sub-tool-btn' + (batchMode ? ' is-on' : '')}
             aria-pressed={batchMode}
             onClick={() => {
@@ -1168,6 +1196,131 @@ export function AccountVerdicts({
           </button>
         </div>
       </div>
+      {showInsights && stability && (
+        <section
+          className="pool-insights"
+          aria-label={tr('账号池稳定度统计', '帳號池穩定度統計', 'Pool stability insights')}
+        >
+          <header className="insights-head">
+            <div className="insights-title">
+              <strong>{tr('账号池健康统计', '帳號池健康統計', 'Pool stability insights')}</strong>
+              <span className="lab-meta">
+                {stability.peakHour != null && stability.peakCount > 0
+                  ? tr(
+                      `高发异常时段 ${String(stability.peakHour).padStart(2, '0')}:00–${String((stability.peakHour + 1) % 24).padStart(2, '0')}:00（${stability.peakCount} 次）`,
+                      `高發異常時段 ${String(stability.peakHour).padStart(2, '0')}:00–${String((stability.peakHour + 1) % 24).padStart(2, '0')}:00（${stability.peakCount} 次）`,
+                      `Peak issue hour ${String(stability.peakHour).padStart(2, '0')}:00 (${stability.peakCount})`,
+                    )
+                  : tr('统计窗口内暂无异常高峰', '統計視窗內暫無異常高峰', 'No issue peak in window')}
+              </span>
+            </div>
+            <div className="insights-actions">
+              <div
+                ref={insightThumb.ref}
+                className={'insight-range' + (insightThumb.hasThumb ? ' has-thumb' : '')}
+                role="group"
+                aria-label={tr('统计范围', '統計範圍', 'Window')}
+              >
+                {insightThumb.style && (
+                  <span className="seg-thumb" style={insightThumb.style} aria-hidden="true" />
+                )}
+                {([7, 30] as const).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    aria-pressed={insightDays === d}
+                    onClick={() => setInsightDays(d)}
+                  >
+                    {d === 7 ? tr('近 7 天', '近 7 天', '7 d') : tr('近 30 天', '近 30 天', '30 d')}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="sub-tool-btn"
+                onClick={() => setShowInsights(false)}
+              >
+                {tr('收起', '收合', 'Hide')}
+              </button>
+            </div>
+          </header>
+          <div className="insights-grid">
+            <div className="insights-col">
+              <div className="insights-subhead">
+                <span>{tr('正常率排行', '正常率排行', 'Stability ranking')}</span>
+                <small>{tr('按正常率从高到低', '按正常率由高至低', 'Highest first')}</small>
+              </div>
+              {stability.ranking.length ? (
+                <ul className="insight-rank-list">
+                  {stability.ranking.slice(0, 8).map((item) => {
+                    const clean = stripLegacyLabel(item.name) || item.id;
+                    return (
+                      <li key={item.id} className="insight-rank-row">
+                        <span className="insight-rank-name" title={item.id}>
+                          {clean}
+                        </span>
+                        <span className="insight-bar-track" aria-hidden="true">
+                          <i
+                            className={
+                              item.rate >= 80 ? 'ok' : item.rate >= 50 ? 'mid' : 'low'
+                            }
+                            style={{ width: `${item.rate}%` }}
+                          />
+                        </span>
+                        <strong className="insight-rank-rate">{item.rate}%</strong>
+                        <small className="insight-rank-meta">
+                          {item.healthy}/{item.total}
+                          {item.rate429 > 0 ? ` · 429×${item.rate429}` : ''}
+                        </small>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="lab-meta">
+                  {tr('当前时间窗口内暂无有效检测记录。', '目前時間視窗內暫無有效檢測記錄。', 'No usable records in this window.')}
+                </p>
+              )}
+            </div>
+            <div className="insights-col">
+              <div className="insights-subhead">
+                <span>{tr('24 小时异常分布', '24 小時異常分佈', '24h issue distribution')}</span>
+                <small>
+                  {tr(
+                    `累计 ${stability.totalIssues} 次异常`,
+                    `累計 ${stability.totalIssues} 次異常`,
+                    `${stability.totalIssues} issues`,
+                  )}
+                </small>
+              </div>
+              <div className="insight-hours" role="img" aria-label={tr('24 小时异常分布图', '24 小時異常分佈圖', '24-hour issue chart')}>
+                {stability.hourlyIssues.map((count, hr) => {
+                  const pctH = stability.peakCount
+                    ? Math.round((count / stability.peakCount) * 100)
+                    : 0;
+                  const isPeak = stability.peakHour === hr && count > 0;
+                  return (
+                    <span
+                      key={hr}
+                      className={'insight-hour-col' + (isPeak ? ' is-peak' : '')}
+                      title={`${String(hr).padStart(2, '0')}:00–${String((hr + 1) % 24).padStart(2, '0')}:00 · ${count} ${tr('次异常', '次異常', 'issues')}`}
+                    >
+                      <i style={{ height: `${count ? Math.max(12, pctH) : 4}%` }} />
+                    </span>
+                  );
+                })}
+              </div>
+              <div className="insight-hours-axis" aria-hidden="true">
+                <span>00</span>
+                <span>06</span>
+                <span>12</span>
+                <span>18</span>
+                <span>23</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
       {batchMode && (
         <div className="batch-bar" role="region" aria-label={tr('批量操作', '批次操作', 'Batch actions')}>
           <span className="batch-count">
@@ -1379,7 +1532,12 @@ export function AccountVerdicts({
                     );
                   };
                   const picked = pickedSet.has(key);
-                  const Row = models.length || batchMode ? 'button' : 'div';
+                  const interactive = models.length > 0 || batchMode;
+                  const emailText = account.id.split(' · ')[0];
+                  const isNormalNow =
+                    account.badge === 'normal' ||
+                    (!account.badge && (status === 'normal' || status === 'passed'));
+                  const nextQuickStatus: ManualVerdict = isNormalNow ? 'degraded' : 'normal';
                   return (
                     <article
                       className={
@@ -1390,11 +1548,12 @@ export function AccountVerdicts({
                       key={key}
                     >
                       <div className={onTest ? 'status-actions' : ''}>
-                        <Row
+                        <div
                           className="status-columns status-row"
-                          {...(models.length || batchMode
+                          {...(interactive
                             ? {
-                                type: 'button' as const,
+                                role: 'button' as const,
+                                tabIndex: 0,
                                 'aria-expanded': batchMode ? undefined : expanded,
                                 'aria-pressed': batchMode ? picked : undefined,
                                 title: batchMode
@@ -1407,6 +1566,17 @@ export function AccountVerdicts({
                                   }
                                   setDetail(expanded ? undefined : key);
                                   setDetailModel(undefined);
+                                },
+                                onKeyDown: (ev: React.KeyboardEvent) => {
+                                  if (ev.key === 'Enter' || ev.key === ' ') {
+                                    ev.preventDefault();
+                                    if (batchMode) {
+                                      togglePick(key);
+                                      return;
+                                    }
+                                    setDetail(expanded ? undefined : key);
+                                    setDetailModel(undefined);
+                                  }
                                 },
                               }
                             : {})}
@@ -1530,6 +1700,58 @@ export function AccountVerdicts({
                             >
                               {service}
                             </small>
+                            {!batchMode && (
+                              <span className="card-quick-ops">
+                                <button
+                                  type="button"
+                                  className={'card-op-btn' + (copiedId === key ? ' is-ok' : '')}
+                                  title={
+                                    copiedId === key
+                                      ? tr('已复制邮箱', '已複製信箱', 'Copied')
+                                      : tr('复制账号邮箱', '複製帳號信箱', 'Copy account email')
+                                  }
+                                  aria-label={tr('复制账号邮箱', '複製帳號信箱', 'Copy email')}
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    void navigator.clipboard?.writeText(emailText).then(() => {
+                                      setCopiedId(key);
+                                      setTimeout(() => setCopiedId((cur) => (cur === key ? '' : cur)), 1500);
+                                    });
+                                  }}
+                                >
+                                  {copiedId === key ? <Check size={11} weight="bold" /> : <Copy size={11} />}
+                                </button>
+                                {summary && (
+                                  <button
+                                    type="button"
+                                    className="card-op-btn"
+                                    disabled={flippingId === key}
+                                    title={
+                                      nextQuickStatus === 'normal'
+                                        ? tr('快捷标为正常', '快捷標為正常', 'Quick mark normal')
+                                        : tr('快捷标为降智', '快捷標為降智', 'Quick mark degraded')
+                                    }
+                                    onClick={async (ev) => {
+                                      ev.stopPropagation();
+                                      setFlippingId(key);
+                                      try {
+                                        await onChange(
+                                          summary.job.id,
+                                          summary.result.id,
+                                          nextQuickStatus,
+                                        );
+                                      } finally {
+                                        setFlippingId('');
+                                      }
+                                    }}
+                                  >
+                                    {nextQuickStatus === 'normal'
+                                      ? tr('标正常', '標正常', 'Normal')
+                                      : tr('标降智', '標降智', 'Degraded')}
+                                  </button>
+                                )}
+                              </span>
+                            )}
                           </span>
                           <span
                             className="status-score"
@@ -1591,7 +1813,7 @@ export function AccountVerdicts({
                           {models.length > 0 && (
                             <CaretDown size={14} aria-hidden="true" className="status-caret" />
                           )}
-                        </Row>
+                        </div>
                         {onTest && (
                           <button
                             type="button"

@@ -70,7 +70,10 @@ export interface Preset extends PresetInput {
   lastAttemptAt?: number;
   error?: string;
   monitorModels?: string[];
-  recheck?: { at: number; targets: (Target & { resultId: string })[] };
+  recheck?: {
+    at: number;
+    targets: (Target & { resultId: string; kind?: 'degraded' | 'quota'; readyAt?: number })[];
+  };
   policy?: import('./monitor-policy').MonitorPolicy;
   usage?: { day: string; rounds: number };
 }

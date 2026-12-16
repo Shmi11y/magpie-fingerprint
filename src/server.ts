@@ -962,7 +962,40 @@ export async function startServer(input: Options = {}) {
               (c) => c.resultId === r.id && (c.to === 'degraded' || c.to === 'drift'),
             )
           )
-            flagged.push({ ...r.target, resultId: r.id });
+            flagged.push({ ...r.target, resultId: r.id, kind: 'degraded' });
+      if (!retry && preset.policy?.quotaRecheck) {
+        const nowMs = Date.now();
+        const qMode = preset.policy.quarantine ?? 'off';
+        const qHours = preset.policy.quarantineHours ?? 6;
+        for (const r of job.results) {
+          if (flagged.some((f) => pairKey(f) === pairKey(r.target))) continue;
+          const quotaExhausted =
+            r.skip === 'quota' ||
+            r.verdict?.failure === 'quota' ||
+            r.quota?.state === 'empty';
+          if (quotaExhausted) {
+            const readyAt =
+              r.quota?.validUntil && r.quota.validUntil > nowMs
+                ? r.quota.validUntil + 60_000
+                : nowMs + 30 * 60_000;
+            flagged.push({ ...r.target, resultId: r.id, kind: 'quota', readyAt });
+            continue;
+          }
+          const quarantinedNow =
+            qMode !== 'off' &&
+            r.target.model.startsWith('codex/') &&
+            (r.verdict?.automatic === 'failed' ||
+              (qMode === 'abnormal' && r.verdict?.automatic === 'degraded'));
+          if (quarantinedNow) {
+            flagged.push({
+              ...r.target,
+              resultId: r.id,
+              kind: 'quota',
+              readyAt: nowMs + qHours * 3600_000 + 60_000,
+            });
+          }
+        }
+      }
     }
     return flagged;
   }
@@ -1006,7 +1039,24 @@ export async function startServer(input: Options = {}) {
         next.recheck.targets
           .filter((target) => {
             const last = recent.get(pairKey(target));
+            if (target.kind === 'quota') {
+              if (!next.policy?.quotaRecheck) return false;
+              if (target.readyAt && target.readyAt > now) return false;
+              if (last?.id !== target.resultId) return false;
+              const liveAcc = accounts.find(
+                (a) =>
+                  a.provider === target.model.split('/')[0] && a.id === target.account,
+              );
+              if (
+                liveAcc?.quota &&
+                liveAcc.quota.validUntil > now &&
+                liveAcc.quota.state === 'empty'
+              )
+                return false;
+              return true;
+            }
             return (
+              Boolean(next.policy?.recheck) &&
               last?.id === target.resultId &&
               (last.verdict?.automatic === 'degraded' || last.verdict?.reason === 'uncertain') &&
               !last.verdict.override
@@ -1014,7 +1064,11 @@ export async function startServer(input: Options = {}) {
           })
           .map(pairKey),
       );
-      if (!retry.size || !next.policy?.recheck || permittedTime(next, now) > now) {
+      if (
+        !retry.size ||
+        (!next.policy?.recheck && !next.policy?.quotaRecheck) ||
+        permittedTime(next, now) > now
+      ) {
         await presets.update(next.id, (current) =>
           current === next ? { ...next, recheck: undefined } : current,
         );
@@ -1032,7 +1086,10 @@ export async function startServer(input: Options = {}) {
     monitorRunning = true;
     try {
       const targets = await runMonitor(claimed, retry);
-      const at = Date.now() + 300000;
+      const hasDegraded = targets.some((t) => !t.kind || t.kind === 'degraded');
+      const at = hasDegraded
+        ? Date.now() + 300000
+        : Math.min(...targets.map((t) => t.readyAt ?? Date.now() + 1800_000));
       if (!closed && targets.length && at < claimed.nextRunAt && permittedTime(claimed, at) === at)
         await presets.update(claimed.id, (current) =>
           current === claimed ? { ...claimed, recheck: { at, targets } } : current,

@@ -9,6 +9,7 @@ export interface MonitorPolicy {
   end: string;
   alerts: boolean;
   recheck?: boolean;
+  quotaRecheck?: boolean;
   maxAgeHours?: number;
   excluded?: string[];
   quarantine?: QuarantineMode;
@@ -26,6 +27,7 @@ export const defaults: MonitorPolicy = {
   end: '00:00',
   alerts: true,
   recheck: false,
+  quotaRecheck: false,
   maxAgeHours: 0,
   excluded: [],
   quarantine: 'off',
@@ -62,6 +64,7 @@ export function readPolicy(input: unknown): MonitorPolicy {
     end,
     alerts,
     recheck,
+    quotaRecheck,
     maxAgeHours,
     excluded,
     quarantine,
@@ -90,6 +93,7 @@ export function readPolicy(input: unknown): MonitorPolicy {
     !clock(end) ||
     typeof alerts !== 'boolean' ||
     typeof recheck !== 'boolean' ||
+    typeof quotaRecheck !== 'boolean' ||
     typeof maxAgeHours !== 'number' ||
     !Number.isInteger(maxAgeHours) ||
     maxAgeHours < 0 ||
@@ -113,6 +117,7 @@ export function readPolicy(input: unknown): MonitorPolicy {
     end,
     alerts,
     recheck,
+    quotaRecheck,
     maxAgeHours,
     excluded: [...new Set(excluded)],
     quarantine: quarantine as QuarantineMode,
