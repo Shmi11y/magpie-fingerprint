@@ -2700,6 +2700,10 @@ function About({
       url: homepage.split('#')[0],
     },
     {
+      label: localize(t, 'npm 包主页', 'npm 套件主頁', 'npm package'),
+      url: 'https://www.npmjs.com/package/magpie-model-fingerprint',
+    },
+    {
       label: localize(t, '上游插件仓库', '上游外掛儲存庫', 'Upstream plugin'),
       url: 'https://github.com/KaranocaVe/magpie-fingerprint',
     },
