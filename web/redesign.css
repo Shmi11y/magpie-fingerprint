@@ -1293,6 +1293,93 @@ body {
   border-color: color-mix(in srgb, var(--green) 40%, transparent);
 }
 
+.card-op-btn.is-starred {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 45%, transparent);
+  background: color-mix(in srgb, var(--amber) 12%, var(--card));
+}
+
+.status-item.is-starred .card-quick-ops {
+  opacity: 1;
+}
+
+.status-list.view-cards .status-item.is-starred {
+  border-color: color-mix(in srgb, var(--amber) 42%, var(--line));
+}
+
+.sub-more-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.sub-more-menu summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sub-more-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.sub-more-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 5px);
+  z-index: 25;
+  min-width: 158px;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--pop-bg, var(--card));
+  box-shadow: var(--shadow, var(--m-shadow-card));
+  backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform-origin: top right;
+  animation: fp-pop-in 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sub-more-pop button {
+  width: 100%;
+  text-align: left;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sub-more-pop button:hover:not(:disabled) {
+  background: var(--pill);
+}
+
+.sub-more-pop button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pacing-chip {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+}
+
+.eta-chip {
+  color: var(--muted);
+}
+
 .status-list.view-cards .status-score,
 .status-list.view-cards .health-cell {
   grid-column: auto;

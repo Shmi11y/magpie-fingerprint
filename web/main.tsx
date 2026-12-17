@@ -217,6 +217,52 @@ const localize = (t: Text, hans: string, hant: string, english: string) =>
   t.locale === 'en' ? english : t.locale === 'zh-Hant' ? hant : hans;
 const sections = ['accounts', 'manual', 'detect', 'progress', 'history', 'about'] as const;
 
+function readSavedModel(provider: string): string {
+  if (!provider) return '';
+  try {
+    return typeof localStorage !== 'undefined'
+      ? localStorage.getItem('fp-last-model:' + provider) || ''
+      : '';
+  } catch {
+    return '';
+  }
+}
+
+function saveLastModel(modelId: string) {
+  const provider = modelId.split('/')[0];
+  if (!provider || !modelId) return;
+  try {
+    if (typeof localStorage !== 'undefined')
+      localStorage.setItem('fp-last-model:' + provider, modelId);
+  } catch {}
+}
+
+function formatEta(seconds: number, t: Text): string {
+  const s = Math.max(1, Math.round(seconds));
+  if (s < 60) return localize(t, `约 ${s} 秒`, `約 ${s} 秒`, `~${s}s`);
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem
+    ? localize(t, `约 ${m} 分 ${rem} 秒`, `約 ${m} 分 ${rem} 秒`, `~${m}m ${rem}s`)
+    : localize(t, `约 ${m} 分钟`, `約 ${m} 分鐘`, `~${m}m`);
+}
+
+function estimateRemainingSec(job: Job, now: number): number | undefined {
+  if (terminal(job.state)) return undefined;
+  const total = job.results.length || job.config.targets.length;
+  const done = job.results.filter((r) => terminal(r.state)).length;
+  const remaining = Math.max(0, total - done);
+  if (!remaining) return undefined;
+  const elapsedSec = Math.max(0, (now - Date.parse(job.createdAt)) / 1000);
+  if (done >= 1 && elapsedSec >= 1) {
+    return Math.min(3600, (elapsedSec / done) * remaining);
+  }
+  const pace = job.config.paceSeconds ?? 0;
+  const perReq = requestsPerTarget(job.config.method) * 4;
+  const perTarget = (perReq + pace) / Math.max(1, job.config.targetParallel || 1);
+  return Math.min(3600, Math.max(2, remaining * perTarget));
+}
+
 function App() {
   const [lang, setLang] = useState<Locale>(() => {
     try {
@@ -542,22 +588,46 @@ function App() {
   const settings: RunSettings = { ...config, effort };
   const overviewSource = resolveProvider(boot?.accounts ?? [], statusProvider);
   const overviewAccounts = boot?.accounts.filter((a) => a.provider === overviewSource) ?? [];
-  const overviewModels = models.filter(
-    (m) => m.provider === overviewSource && monitor?.monitorModels?.includes(m.id),
+  const overviewProviderModels = models.filter((m) => m.provider === overviewSource);
+  const overviewModels = overviewProviderModels.filter((m) =>
+    monitor?.monitorModels?.includes(m.id),
   );
-  const planModel = overviewModels.length === 1 ? overviewModels[0] : undefined;
+  const savedOverviewModel = overviewProviderModels.find(
+    (m) => m.id === readSavedModel(overviewSource),
+  );
+  const recentOverviewModel = (() => {
+    for (const h of history) {
+      const m = h.results.find((r) => r.target.model.startsWith(overviewSource + '/'))?.target.model;
+      const hit = m && overviewProviderModels.find((x) => x.id === m);
+      if (hit) return hit;
+    }
+    return undefined;
+  })();
+  const planModel =
+    overviewModels.length === 1
+      ? overviewModels[0]
+      : (savedOverviewModel ?? recentOverviewModel ?? overviewProviderModels[0]);
   const readyPlan =
     planModel &&
-    monitor &&
-    overviewAccounts.length &&
-    !overviewAccounts.some((a) =>
-      monitor.policy?.excluded?.includes(JSON.stringify([a.provider, a.id])),
-    ) &&
-    (!monitor.config.effort || planModel.efforts.includes(monitor.config.effort))
-      ? { model: planModel.id, settings: monitor.config, count: overviewAccounts.length }
+    overviewAccounts.length > 0 &&
+    (!monitor ||
+      (!overviewAccounts.some((a) =>
+        monitor.policy?.excluded?.includes(JSON.stringify([a.provider, a.id])),
+      ) &&
+        (!monitor.config.effort || planModel.efforts.includes(monitor.config.effort))))
+      ? {
+          model: planModel.id,
+          settings: monitor
+            ? monitor.config
+            : ({ ...defaultSettings, method: 'smart', auditPercent: 0 } as RunSettings),
+          count: overviewAccounts.length,
+        }
       : undefined;
   const start = async (plan?: typeof readyPlan) => {
     if (quickBusy || (!plan && (!targetCount || !configValid || headerConfig.error))) return;
+    if (plan?.model) saveLastModel(plan.model);
+    else if (allAccounts && chosenModel) saveLastModel(chosenModel);
+    else if (selected[0]?.model) saveLastModel(selected[0].model);
     setStarting(true);
     setError('');
     updatesEpoch.current++;
@@ -590,6 +660,13 @@ function App() {
     }
   };
   const activeJob = history.find((j) => !terminal(j.state));
+  const [liveNow, setLiveNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!activeJob) return;
+    setLiveNow(Date.now());
+    const id = window.setInterval(() => setLiveNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [activeJob?.id]);
   const quickBusy =
     starting || !!activeJob || monitorRunning || clearingHistory || !boot?.gateway.reachable;
   const quickTest = async (
@@ -598,6 +675,7 @@ function App() {
     original?: RunSettings,
   ) => {
     if (quickBusy || !targets.length) return;
+    if (targets[0]?.model) saveLastModel(targets[0].model);
     setStarting(true);
     setError('');
     stopQueue.current = false;
@@ -1154,11 +1232,34 @@ function App() {
                     {activeJob.results.filter((r) => terminal(r.state)).length} /{' '}
                     {activeJob.results.length}
                     {(() => {
+                      if (activeJob.pacingUntil && activeJob.pacingUntil > liveNow) {
+                        const waitSec = Math.max(
+                          1,
+                          Math.ceil((activeJob.pacingUntil - liveNow) / 1000),
+                        );
+                        return (
+                          ' · ' +
+                          localize(
+                            t,
+                            `等待防风控间隔 ${waitSec}s…`,
+                            `等待防風控間隔 ${waitSec}s…`,
+                            `Anti-risk pause ${waitSec}s…`,
+                          )
+                        );
+                      }
                       const rt = activeJob.results.find((r) => r.state === 'running')?.target;
                       const label = rt
                         ? stripLegacyLabel(rt.accountName || '') || rt.account
                         : '';
                       return label ? ' · ' + label : '';
+                    })()}
+                    {(() => {
+                      const eta = estimateRemainingSec(activeJob, liveNow);
+                      return eta
+                        ? ' · ' +
+                            localize(t, '预计剩余 ', '預計剩餘 ', 'ETA ') +
+                            formatEta(eta, t)
+                        : '';
                     })()}
                   </span>
                   <div className="lab-flex">
@@ -1183,8 +1284,15 @@ function App() {
                 key={statusProvider}
                 busy={quickBusy}
                 onTest={quickTest}
-                onTestAll={() => {
-                  if (readyPlan) return void start(readyPlan);
+                defaultModel={planModel?.id}
+                onTestAll={(chosenQuickMethod) => {
+                  if (readyPlan) {
+                    const nextSettings =
+                      chosenQuickMethod && !monitor
+                        ? { ...readyPlan.settings, method: chosenQuickMethod }
+                        : readyPlan.settings;
+                    return void start({ ...readyPlan, settings: nextSettings });
+                  }
                   setScope('all');
                   setSection('manual');
                   if (overviewSource) setProvider(overviewSource);
@@ -1832,9 +1940,21 @@ function JobView({
 }) {
   const [showExport, setShowExport] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [tickNow, setTickNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (terminal(job.state)) return;
+    setTickNow(Date.now());
+    const id = window.setInterval(() => setTickNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [job.id, job.state]);
   const exportArea = useRef<HTMLTextAreaElement>(null);
   const total = job.results.length || job.config.targets.length;
   const probe = requestsPerTarget(job.config.method) === 1;
+  const etaSec = estimateRemainingSec(job, tickNow);
+  const pacingRemain =
+    !terminal(job.state) && job.pacingUntil && job.pacingUntil > tickNow
+      ? Math.max(1, Math.ceil((job.pacingUntil - tickNow) / 1000))
+      : 0;
   const sampleTotal = terminal(job.state)
     ? job.results.reduce((n, r) => n + r.samples.length, 0)
     : Math.max(
@@ -1903,6 +2023,23 @@ function JobView({
           {finishedSamples}/{sampleTotal}{' '}
           {localize(t, '条采样已结束', '條取樣已結束', 'samples finished')} · {done}/{total}{' '}
           {localize(t, '个目标完成', '個目標完成', 'targets completed')}
+          {pacingRemain > 0 && (
+            <b className="pacing-chip">
+              {localize(
+                t,
+                `等待防风控间隔 ${pacingRemain}s…`,
+                `等待防風控間隔 ${pacingRemain}s…`,
+                `Anti-risk pause ${pacingRemain}s…`,
+              )}
+            </b>
+          )}
+          {etaSec !== undefined && (
+            <span className="eta-chip">
+              {' '}
+              · {localize(t, '预计剩余 ', '預計剩餘 ', 'ETA ')}
+              {formatEta(etaSec, t)}
+            </span>
+          )}
         </span>
         <span>
           {job.demo && <b className="demo-chip">{t.demo}</b>}

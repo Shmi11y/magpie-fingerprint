@@ -8,7 +8,7 @@ import {
   type HealthFlag,
 } from '../src/health';
 import { HealthCells, HealthDetails, HealthRules, healthLabels } from './health';
-import { MagnifyingGlass, CaretDown, Copy, Check } from '@phosphor-icons/react';
+import { MagnifyingGlass, CaretDown, Copy, Check, Star } from '@phosphor-icons/react';
 import { useMemo, useState, useEffect, useRef } from 'react';
 import type { MonitorPolicy } from '../src/monitor-policy';
 import { accountKey } from '../src/account-monitor';
@@ -379,6 +379,7 @@ export function buildSummaryCsv(rows: SummaryRow[], locale: Locale): string {
 export function AccountVerdicts({
   busy,
   onTest,
+  defaultModel,
   onTestAll,
   testAllCount,
   testAllDisabled,
@@ -408,7 +409,8 @@ export function AccountVerdicts({
   provider: string;
   busy?: boolean;
   onTest?: (targets: Target[], method: TestMethod) => void;
-  onTestAll?: () => void;
+  defaultModel?: string;
+  onTestAll?: (method?: TestMethod) => void;
   testAllCount?: number;
   testAllDisabled?: boolean;
   testAllTitle?: string;
@@ -495,6 +497,7 @@ export function AccountVerdicts({
     | (typeof priority)[number]
     | 'review'
     | 'emptyNow'
+    | 'starred'
     | 'badge:degraded'
     | 'badge:limited'
     | HealthFlag
@@ -533,6 +536,42 @@ export function AccountVerdicts({
   const [insightDays, setInsightDays] = useState<7 | 30>(7);
   const [copiedId, setCopiedId] = useState('');
   const [flippingId, setFlippingId] = useState('');
+  const [starred, setStarred] = useState<string[]>(() => {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('fp-starred-accounts') : null;
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const toggleStar = (key: string) => {
+    setStarred((prev) => {
+      const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
+      try {
+        if (typeof localStorage !== 'undefined')
+          localStorage.setItem('fp-starred-accounts', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+  const starredSet = useMemo(() => new Set(starred), [starred]);
+  const moreRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const closeMore = (ev: Event) => {
+      const el = moreRef.current;
+      if (el?.open && !ev.composedPath().includes(el)) el.open = false;
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && moreRef.current?.open) moreRef.current.open = false;
+    };
+    document.addEventListener('pointerdown', closeMore, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', closeMore, true);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
   const lastFocusSeq = useRef(0);
   const viewThumb = useSlidingThumb<HTMLDivElement>('button.on', [viewMode, locale]);
   const insightThumb = useSlidingThumb<HTMLDivElement>('button[aria-pressed="true"]', [
@@ -634,6 +673,8 @@ export function AccountVerdicts({
       };
     })
     .sort((a, b) => {
+      const starDiff = Number(starredSet.has(b.key)) - Number(starredSet.has(a.key));
+      if (starDiff) return starDiff;
       if (sortBy === 'healthy') {
         const rank = (r: { account: Account; status: string }) => {
           if (r.account.badge === 'limited') return 2;
@@ -668,11 +709,13 @@ export function AccountVerdicts({
   const matches = (row: (typeof rows)[number], value: typeof filter) =>
     value === 'emptyNow'
       ? row.quotaNow === 'empty'
-      : value === 'badge:degraded'
-        ? row.account.badge === 'degraded'
-        : value === 'badge:limited'
-          ? row.account.badge === 'limited'
-          : row.status === value || row.flags.some((f) => f === value);
+      : value === 'starred'
+        ? starredSet.has(row.key)
+        : value === 'badge:degraded'
+          ? row.account.badge === 'degraded'
+          : value === 'badge:limited'
+            ? row.account.badge === 'limited'
+            : row.status === value || row.flags.some((f) => f === value);
   const activeFilter = rows.some((row) => matches(row, filter)) ? filter : undefined;
   const query = search.trim().toLowerCase();
   const visible = rows.filter(
@@ -782,6 +825,7 @@ export function AccountVerdicts({
   const emptyCount = rows.filter((r) => matches(r, 'emptyNow')).length;
   const badgeDegradedCount = rows.filter((r) => r.account.badge === 'degraded').length;
   const badgeLimitedCount = rows.filter((r) => r.account.badge === 'limited').length;
+  const starredCount = rows.filter((r) => starredSet.has(r.key)).length;
   const pickedSet = new Set(pickedKeys);
   const pickedRows = visible.filter((r) => pickedSet.has(r.key));
   const togglePick = (key: string) =>
@@ -992,7 +1036,7 @@ export function AccountVerdicts({
               className="primary-button"
               disabled={testAllDisabled}
               title={testAllTitle}
-              onClick={onTestAll}
+              onClick={() => onTestAll(quickMethod)}
             >
               {tr('一键检测全部', '一鍵檢測全部', 'Test all')}
               {testAllCount ? ' · ' + testAllCount : ''}
@@ -1038,6 +1082,19 @@ export function AccountVerdicts({
         >
           {tr('全部', '全部', 'All')} <strong>{members.length}</strong>
         </button>
+        {starredCount > 0 && (
+          <button
+            type="button"
+            className="starred-filter"
+            aria-pressed={activeFilter === 'starred'}
+            onClick={() => {
+              setFilter(activeFilter === 'starred' ? undefined : 'starred');
+              setOnlyIssues(false);
+            }}
+          >
+            ★ {tr('星标', '星標', 'Starred')} <strong>{starredCount}</strong>
+          </button>
+        )}
         {badgeDegradedCount > 0 && (
           <button
             type="button"
@@ -1122,34 +1179,6 @@ export function AccountVerdicts({
                 ? tr('排序：正常优先', '排序：正常優先', 'Sort: Healthy')
                 : tr('排序：额度优先', '排序：額度優先', 'Sort: Quota')}
           </button>
-          {provider === 'codex' && onSyncCodexOrder && (
-            <button
-              type="button"
-              className="sub-tool-btn"
-              disabled={syncState === 'busy'}
-              title={tr(
-                '立刻按健康状态重排 Magpie ChatGPT 账号列表',
-                '立刻按健康狀態重排 Magpie ChatGPT 帳號清單',
-                'Sync Magpie ChatGPT account order now',
-              )}
-              onClick={async () => {
-                setSyncState('busy');
-                try {
-                  await onSyncCodexOrder();
-                  setSyncState('done');
-                  setTimeout(() => setSyncState('idle'), 2000);
-                } catch {
-                  setSyncState('idle');
-                }
-              }}
-            >
-              {syncState === 'busy'
-                ? tr('同步中…', '同步中…', 'Syncing…')
-                : syncState === 'done'
-                  ? tr('已同步排序', '已同步排序', 'Synced')
-                  : tr('同步 Magpie 排序', '同步 Magpie 排序', 'Sync order')}
-            </button>
-          )}
           <button
             type="button"
             className={'sub-tool-btn' + (showInsights ? ' is-on' : '')}
@@ -1170,30 +1199,62 @@ export function AccountVerdicts({
           >
             {batchMode ? tr('退出批量', '退出批次', 'Done') : tr('批量操作', '批次操作', 'Select')}
           </button>
-          <button
-            type="button"
-            className="sub-tool-btn"
-            disabled={!visible.length}
-            title={tr(
-              '复制当前账号健康汇总（Markdown 表格）',
-              '複製目前帳號健康彙總（Markdown 表格）',
-              'Copy account summary as Markdown table',
-            )}
-            onClick={copySummary}
-          >
-            {copyState === 'copied'
-              ? tr('已复制汇总', '已複製彙總', 'Copied')
-              : tr('复制汇总', '複製彙總', 'Copy MD')}
-          </button>
-          <button
-            type="button"
-            className="sub-tool-btn"
-            disabled={!visible.length}
-            title={tr('导出 CSV 表格', '匯出 CSV 表格', 'Export CSV')}
-            onClick={downloadCsv}
-          >
-            CSV
-          </button>
+          <details ref={moreRef} className="sub-more-menu">
+            <summary className="sub-tool-btn">
+              {copyState === 'copied'
+                ? tr('已复制汇总', '已複製彙總', 'Copied')
+                : syncState === 'done'
+                  ? tr('已同步排序', '已同步排序', 'Synced')
+                  : tr('更多', '更多', 'More')}
+              <CaretDown size={10} weight="bold" aria-hidden="true" />
+            </summary>
+            <div className="sub-more-pop" role="menu">
+              {provider === 'codex' && onSyncCodexOrder && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={syncState === 'busy'}
+                  onClick={async () => {
+                    if (moreRef.current) moreRef.current.open = false;
+                    setSyncState('busy');
+                    try {
+                      await onSyncCodexOrder();
+                      setSyncState('done');
+                      setTimeout(() => setSyncState('idle'), 2000);
+                    } catch {
+                      setSyncState('idle');
+                    }
+                  }}
+                >
+                  {syncState === 'busy'
+                    ? tr('同步中…', '同步中…', 'Syncing…')
+                    : tr('同步 Magpie 排序', '同步 Magpie 排序', 'Sync Magpie order')}
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!visible.length}
+                onClick={() => {
+                  if (moreRef.current) moreRef.current.open = false;
+                  void copySummary();
+                }}
+              >
+                {tr('复制汇总 (Markdown)', '複製彙總 (Markdown)', 'Copy summary (MD)')}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!visible.length}
+                onClick={() => {
+                  if (moreRef.current) moreRef.current.open = false;
+                  downloadCsv();
+                }}
+              >
+                {tr('导出 CSV 表格', '匯出 CSV 表格', 'Export CSV')}
+              </button>
+            </div>
+          </details>
         </div>
       </div>
       {showInsights && stability && (
@@ -1522,7 +1583,12 @@ export function AccountVerdicts({
                     Date.now() - Date.parse(h.last.job.createdAt) > policy.maxAgeHours * 3600000
                   );
                   const excluded = policy?.excluded?.includes(key);
-                  const testModel = available.has(primary) ? primary : undefined;
+                  const testModel = available.has(primary)
+                    ? primary
+                    : defaultModel && available.has(defaultModel)
+                      ? defaultModel
+                      : undefined;
+                  const isStarred = starredSet.has(key);
                   const run = (id: string) => {
                     setChoosing('');
                     setConfirmBatch('');
@@ -1543,7 +1609,8 @@ export function AccountVerdicts({
                       className={
                         'status-item' +
                         (expanded ? ' is-selected' : '') +
-                        (batchMode && picked ? ' is-picked' : '')
+                        (batchMode && picked ? ' is-picked' : '') +
+                        (isStarred ? ' is-starred' : '')
                       }
                       key={key}
                     >
@@ -1702,6 +1769,23 @@ export function AccountVerdicts({
                             </small>
                             {!batchMode && (
                               <span className="card-quick-ops">
+                                <button
+                                  type="button"
+                                  className={'card-op-btn' + (isStarred ? ' is-starred' : '')}
+                                  aria-pressed={isStarred}
+                                  title={
+                                    isStarred
+                                      ? tr('取消星标置顶', '取消星標置頂', 'Unstar account')
+                                      : tr('星标置顶为主力号', '星標置頂為主力號', 'Star & pin account')
+                                  }
+                                  aria-label={tr('星标置顶', '星標置頂', 'Star account')}
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    toggleStar(key);
+                                  }}
+                                >
+                                  <Star size={11} weight={isStarred ? 'fill' : 'regular'} />
+                                </button>
                                 <button
                                   type="button"
                                   className={'card-op-btn' + (copiedId === key ? ' is-ok' : '')}

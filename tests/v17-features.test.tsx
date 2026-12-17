@@ -140,4 +140,27 @@ test('safe anti-risk defaults use 1x1 serial execution and jittered inter-accoun
     expect(ms).toBeGreaterThanOrEqual(2400);
     expect(ms).toBeLessThanOrEqual(5600);
   }
+  expect(job.pacingUntil).toBeUndefined();
+});
+
+test('Overview renders slimmed More menu, star-pin action, and one-click defaultModel test button', () => {
+  const html = renderToStaticMarkup(
+    <AccountVerdicts
+      provider={demoAccounts[0].provider}
+      defaultModel={demoModels[0].id}
+      onProviderChange={() => {}}
+      onTest={() => {}}
+      jobs={[]}
+      accounts={demoAccounts}
+      availableModels={demoModels}
+      monitoredModels={[]}
+      locale="zh-Hans"
+      onChange={async () => {}}
+      renderDetails={() => null}
+    />,
+  );
+  expect(html).toContain('sub-more-menu');
+  expect(html).toContain('更多');
+  expect(html).toContain('星标置顶');
+  expect(html).toContain(demoModels[0].id);
 });

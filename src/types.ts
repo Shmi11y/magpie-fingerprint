@@ -228,6 +228,7 @@ export interface Job {
   roundId?: string;
   batch?: { index: number; total: number; accounts: number };
   targeted?: boolean;
+  pacingUntil?: number;
   state: 'queued' | 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
   config: RunConfig;
   questionVersion?: string;

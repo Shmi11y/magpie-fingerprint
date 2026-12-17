@@ -257,7 +257,10 @@ export async function runJob(job: Job, deps: RunDeps): Promise<void> {
       if (index >= job.results.length) return;
       if (index > 0 && shouldPace && !deps.signal.aborted) {
         const ms = Math.round(paceSeconds * 1000 * (0.6 + Math.random() * 0.8));
+        job.pacingUntil = Date.now() + ms;
+        await update(deps);
         await waitFn(ms, deps.signal);
+        delete job.pacingUntil;
       }
       const result = job.results[index];
       result.state = 'running';
@@ -269,7 +272,10 @@ export async function runJob(job: Job, deps: RunDeps): Promise<void> {
           if (sampleIndex >= job.challenges.length) return;
           if (sampleIndex > 0 && job.config.sampleParallel === 1 && shouldPace && !deps.signal.aborted) {
             const ms = Math.round(Math.min(paceSeconds, 3) * 500 * (0.6 + Math.random() * 0.8));
+            job.pacingUntil = Date.now() + ms;
+            await update(deps);
             await waitFn(ms, deps.signal);
+            delete job.pacingUntil;
           }
           const challenge = job.challenges[sampleIndex];
           if (deps.signal.aborted) {
@@ -390,6 +396,7 @@ export async function runJob(job: Job, deps: RunDeps): Promise<void> {
   await Promise.all(
     Array.from({ length: Math.min(job.config.targetParallel, job.results.length) }, targetWorker),
   );
+  delete job.pacingUntil;
   job.finishedAt = new Date().toISOString();
   if (deps.signal.aborted || job.results.some((result) => result.state === 'cancelled')) {
     job.state = 'cancelled';
