@@ -52,6 +52,7 @@ export interface RunConfig {
   strict: boolean;
   targetParallel: number;
   sampleParallel: number;
+  paceSeconds?: number;
   deadlineSeconds: number;
   /** History records names only; header values stay in the active run. */
   headerNames?: string[];

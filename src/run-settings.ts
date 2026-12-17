@@ -7,8 +7,9 @@ export const defaultSettings: RunSettings = {
   effort: '',
   serviceTier: 'default',
   strict: false,
-  targetParallel: 2,
-  sampleParallel: 3,
+  targetParallel: 1,
+  sampleParallel: 1,
+  paceSeconds: 3,
   deadlineSeconds: 300,
 };
 
@@ -23,12 +24,17 @@ export function commonEfforts(models: Model[]) {
 export function readSettings(input: RunSettings, models?: Model[]): RunSettings {
   if (!input || typeof input !== 'object' || Array.isArray(input))
     throw new Error('Invalid detection settings');
-  const { api, effort, serviceTier, strict, targetParallel, sampleParallel, deadlineSeconds } =
+  const { api, effort, serviceTier, strict, targetParallel, sampleParallel, paceSeconds, deadlineSeconds } =
     input;
   if (!Number.isInteger(targetParallel) || targetParallel < 1 || targetParallel > 3)
     throw new Error('targetParallel must be 1 to 3');
   if (!Number.isInteger(sampleParallel) || sampleParallel < 1 || sampleParallel > 3)
     throw new Error('sampleParallel must be 1 to 3');
+  if (
+    paceSeconds !== undefined &&
+    (!Number.isInteger(paceSeconds) || paceSeconds < 0 || paceSeconds > 60)
+  )
+    throw new Error('paceSeconds must be 0 to 60');
   if (!Number.isFinite(deadlineSeconds) || deadlineSeconds < 10 || deadlineSeconds > 900)
     throw new Error('deadlineSeconds must be 10 to 900');
   if (typeof effort !== 'string' || effort.length > 64)
@@ -75,6 +81,7 @@ export function readSettings(input: RunSettings, models?: Model[]): RunSettings 
     strict,
     targetParallel,
     sampleParallel,
+    ...(paceSeconds !== undefined ? { paceSeconds } : {}),
     deadlineSeconds,
   };
 }

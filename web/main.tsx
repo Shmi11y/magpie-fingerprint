@@ -275,7 +275,11 @@ function App() {
       return { headers: {}, error: error instanceof Error ? error.message : String(error) };
     }
   }, [headerText]);
-  const [config, setConfig] = useState<RunSettings>({ ...defaultSettings, method: 'smart' });
+  const [config, setConfig] = useState<RunSettings>({
+    ...defaultSettings,
+    method: 'smart',
+    auditPercent: 0,
+  });
   const [expanded, setExpanded] = useState<string | null>(null);
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [monitorRunning, setMonitorRunning] = useState(false);
@@ -288,6 +292,7 @@ function App() {
     !strategyError(config) &&
     integerInRange(config.targetParallel, 1, 3) &&
     integerInRange(config.sampleParallel, 1, 3) &&
+    integerInRange(config.paceSeconds ?? defaultSettings.paceSeconds ?? 3, 0, 60) &&
     integerInRange(config.deadlineSeconds, 10, 900);
   useEffect(() => {
     const media = matchMedia('(prefers-color-scheme: dark)');
@@ -529,7 +534,10 @@ function App() {
       return [...current, target];
     });
   };
-  const setField = (k: 'targetParallel' | 'sampleParallel' | 'deadlineSeconds', v: string) =>
+  const setField = (
+    k: 'targetParallel' | 'sampleParallel' | 'paceSeconds' | 'deadlineSeconds',
+    v: string,
+  ) =>
     setConfig((c) => ({ ...c, [k]: v === '' ? NaN : Number(v) }));
   const settings: RunSettings = { ...config, effort };
   const overviewSource = resolveProvider(boot?.accounts ?? [], statusProvider);
@@ -1673,6 +1681,27 @@ function App() {
                         </label>
                       )}
                       <label>
+                        {localize(t, '账号间隔（秒）', '帳號間隔（秒）', 'Account pause (s)')}
+                        <input
+                          type="number"
+                          min="0"
+                          max="60"
+                          aria-invalid={
+                            !integerInRange(
+                              config.paceSeconds ?? defaultSettings.paceSeconds ?? 3,
+                              0,
+                              60,
+                            )
+                          }
+                          value={
+                            Number.isNaN(config.paceSeconds)
+                              ? ''
+                              : (config.paceSeconds ?? defaultSettings.paceSeconds ?? 3)
+                          }
+                          onChange={(e) => setField('paceSeconds', e.target.value)}
+                        />
+                      </label>
+                      <label>
                         {t.deadline}
                         <input
                           type="number"
@@ -1688,9 +1717,9 @@ function App() {
                       <p className="muted-line" role="alert">
                         {localize(
                           t,
-                          '并行数须为 1–3 的整数，超时须为 10–900 的整数秒。',
-                          '並行數須為 1–3 的整數，逾時須為 10–900 的整數秒。',
-                          'Parallelism must be an integer from 1–3; deadline must be 10–900 whole seconds.',
+                          '并行数须为 1–3 的整数，账号间隔须为 0–60 秒，超时须为 10–900 的整数秒。',
+                          '並行數須為 1–3 的整數，帳號間隔須為 0–60 秒，逾時須為 10–900 的整數秒。',
+                          'Parallelism must be 1–3, pause 0–60s, deadline 10–900s.',
                         )}
                       </p>
                     )}

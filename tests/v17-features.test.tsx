@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { demoAccounts, demoHistory, demoModels } from '../src/demo';
+import { createJob, runJob } from '../src/detector';
 import { poolStabilityReport } from '../src/health';
 import { readPolicy } from '../src/monitor-policy';
+import { defaultSettings, readSettings } from '../src/run-settings';
 import type { Account, Job } from '../src/types';
 import { addAccountVerdicts } from '../src/verdict';
 import { AccountVerdicts } from '../web/account-verdict';
@@ -87,4 +89,55 @@ test('Overview cards include quick copy-email, quick verdict toggle, and Stabili
     />,
   );
   expect(msHtml).toContain('额度恢复或隔离到期后自动补测一次');
+});
+
+test('safe anti-risk defaults use 1x1 serial execution and jittered inter-account pacing', async () => {
+  expect(defaultSettings.targetParallel).toBe(1);
+  expect(defaultSettings.sampleParallel).toBe(1);
+  expect(defaultSettings.paceSeconds).toBe(3);
+  expect(readSettings({ ...defaultSettings, paceSeconds: 5 }).paceSeconds).toBe(5);
+  expect(() => readSettings({ ...defaultSettings, paceSeconds: -1 })).toThrow();
+  expect(() => readSettings({ ...defaultSettings, paceSeconds: 61 })).toThrow();
+
+  const sleeps: number[] = [];
+  const job = createJob(
+    {
+      ...defaultSettings,
+      method: 'ciallo',
+      paceSeconds: 4,
+      targets: [
+        { model: demoModels[0].id, account: 'a1' },
+        { model: demoModels[0].id, account: 'a2' },
+        { model: demoModels[0].id, account: 'a3' },
+      ],
+    },
+    demoModels,
+    'test',
+    demoAccounts,
+  );
+  await runJob(job, {
+    signal: new AbortController().signal,
+    sampleEndpoint: () => ({ baseUrl: 'https://test.invalid', apiKey: 'test' }),
+    onUpdate: () => {},
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
+    sample: async () => ({
+      state: 'complete',
+      text: 'Ciallo～(∠・ω< )⌒☆',
+      raw_text: 'Ciallo～(∠・ω< )⌒☆',
+      count: 1,
+      expected_count: 1,
+      first_byte_ms: 1,
+      response_model: 'm',
+      response_id: 'r',
+      error: null,
+    }),
+  });
+  // For 3 targets with targetParallel=1, pauses occur before target #2 and #3 (2 pauses, 60%-140% of 4000ms).
+  expect(sleeps).toHaveLength(2);
+  for (const ms of sleeps) {
+    expect(ms).toBeGreaterThanOrEqual(2400);
+    expect(ms).toBeLessThanOrEqual(5600);
+  }
 });

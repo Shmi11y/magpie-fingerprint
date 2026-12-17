@@ -346,7 +346,7 @@ test('mixed smart round gates extra calls, excludes exhausted and failed account
       expect(job.error).toBeUndefined();
       return job;
     };
-    const settings = { ...defaultSettings, method: 'smart', auditPercent: 0 };
+    const settings = { ...defaultSettings, paceSeconds: 0, method: 'smart', auditPercent: 0 };
     const job = await run({
       ...settings,
       targets: accounts.map((account) => ({ account, model })),

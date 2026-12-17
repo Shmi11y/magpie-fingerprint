@@ -148,7 +148,7 @@ test('manual, all-account and schedule flows use one fresh pinned chat per targe
       return res.json();
     };
     const run = async (method: ProbeMethod, protocol = 'responses', all = false) => {
-      const settings = { ...defaultSettings, method, api: protocol, strict: true };
+      const settings = { ...defaultSettings, paceSeconds: 0, method, api: protocol, strict: true };
       let job = (await (all
         ? api('jobs?scope=all', { model, count: 2, settings })
         : api('jobs', { ...settings, targets: [{ model, account: 'alpha' }] }))) as Job;
@@ -212,7 +212,7 @@ test('manual, all-account and schedule flows use one fresh pinned chat per targe
       action: 'convert',
       models: [model],
       base: 0,
-      settings: { ...defaultSettings, method: 'ciallo' },
+      settings: { ...defaultSettings, paceSeconds: 0, method: 'ciallo' },
     });
     expect(schedule).toMatchObject({ config: { method: 'ciallo' }, intervalMinutes: 300 });
     mode = 'ok';

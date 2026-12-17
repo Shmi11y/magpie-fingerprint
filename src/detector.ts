@@ -39,6 +39,23 @@ export interface RunDeps {
   sample?: SampleRequest;
   /** Wait for proxy route/provenance collection after a sample response. */
   afterSample?: (result: TargetResult, index: number) => void | Promise<void>;
+  /** Optional timer override for anti-risk pacing between targets/samples. */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function fail(message: string): never {
@@ -230,11 +247,18 @@ export async function runJob(job: Job, deps: RunDeps): Promise<void> {
   job.state = 'running';
   await update(deps);
   const sampleFn = deps.sample ?? ((config, challenge) => requestSample(config, challenge));
+  const paceSeconds = job.config.paceSeconds ?? 0;
+  const shouldPace = paceSeconds > 0 && !job.demo && (!deps.sample || Boolean(deps.sleep));
+  const waitFn = deps.sleep ?? sleepWithSignal;
   let cursor = 0;
   const targetWorker = async () => {
     while (true) {
       const index = cursor++;
       if (index >= job.results.length) return;
+      if (index > 0 && shouldPace && !deps.signal.aborted) {
+        const ms = Math.round(paceSeconds * 1000 * (0.6 + Math.random() * 0.8));
+        await waitFn(ms, deps.signal);
+      }
       const result = job.results[index];
       result.state = 'running';
       await update(deps);
@@ -243,6 +267,10 @@ export async function runJob(job: Job, deps: RunDeps): Promise<void> {
         while (true) {
           const sampleIndex = sampleCursor++;
           if (sampleIndex >= job.challenges.length) return;
+          if (sampleIndex > 0 && job.config.sampleParallel === 1 && shouldPace && !deps.signal.aborted) {
+            const ms = Math.round(Math.min(paceSeconds, 3) * 500 * (0.6 + Math.random() * 0.8));
+            await waitFn(ms, deps.signal);
+          }
           const challenge = job.challenges[sampleIndex];
           if (deps.signal.aborted) {
             result.samples[sampleIndex] = cancelledSample(challenge);

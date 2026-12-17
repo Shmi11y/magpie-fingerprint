@@ -68,7 +68,8 @@ export function MonitorSettings({
     initialDraft?.base === base ? initialDraft : undefined,
   );
   const [draftError, setDraftError] = useState(false);
-  const policy = draft?.policy ?? monitor?.policy ?? defaults;
+  const safePolicy = { ...defaults, jitter: 25 };
+  const policy = draft?.policy ?? monitor?.policy ?? safePolicy;
   const saved = monitor?.policy ?? defaults;
   const used = monitor ? usedToday(monitor, Date.now()) : 0;
   const blocked = monitor && saved.dailyLimit > 0 && used >= saved.dailyLimit;
@@ -87,7 +88,12 @@ export function MonitorSettings({
   const minutes = draft?.minutes ?? String(monitor?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES);
   const choices = commonEfforts(selected);
   const currentSettings = draft?.settings ??
-    monitor?.config ?? { ...defaultSettings, method: 'smart' as const };
+    monitor?.config ?? {
+      ...defaultSettings,
+      method: 'smart' as const,
+      auditPercent: 0,
+      accountLimit: 6,
+    };
   const settings: RunSettings = {
     ...(draft?.settings ?? readSettings(currentSettings)),
     effort: choices.includes(currentSettings.effort) ? currentSettings.effort : '',
@@ -412,6 +418,7 @@ export function MonitorSettings({
                   [
                     ['targetParallel', tr('账号并行', '帳號並行', 'Parallel accounts'), 1, 3],
                     ['sampleParallel', tr('样本并行', '樣本並行', 'Parallel samples'), 1, 3],
+                    ['paceSeconds', tr('账号间隔（秒）', '帳號間隔（秒）', 'Account pause (s)'), 0, 60],
                     ['deadlineSeconds', tr('超时（秒）', '逾時（秒）', 'Deadline (sec)'), 10, 900],
                   ] as const
                 )
@@ -427,7 +434,10 @@ export function MonitorSettings({
                         min={min}
                         max={max}
                         step={1}
-                        defaultValue={settings[key]}
+                        defaultValue={
+                          settings[key] ??
+                          (key === 'paceSeconds' ? (defaultSettings.paceSeconds ?? 3) : 1)
+                        }
                         onChange={(e) => {
                           if (e.target.validity.valid)
                             setOptions({ ...settings, [key]: Number(e.target.value) });
