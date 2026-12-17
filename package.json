@@ -1,7 +1,7 @@
 {
   "name": "magpie-model-fingerprint",
-  "version": "1.8.0",
-  "description": "Detect suspected account degradation in Magpie with model fingerprints, reasoning checks and Codex colored-dot account labels.",
+  "version": "1.8.1",
+  "description": "Magpie 模型指纹 (Model Fingerprint) · 账号降智与限流检测、实时 5h/7d 额度条、全模式直通打标、Codex 彩色备注/排序/自动隔离、稳定度统计、防风控节流与 Webhook 推送",
   "type": "module",
   "license": "MIT",
   "main": "dist/plugin.js",
@@ -31,12 +31,12 @@
   "magpie": {
     "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNiIgaGVpZ2h0PSIxNiIgdmlld0JveD0iMCAwIDE2IDE2Ij48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgwIDApIHNjYWxlKDEpIj48cGF0aCBkPSJNMS41IDVWM0ExLjUgMS41IDAgMCAxIDMgMS41aDJtNiAwaDJBMS41IDEuNSAwIDAgMSAxNC41IDN2Mm0wIDZ2MmExLjUgMS41IDAgMCAxLTEuNSAxLjVoLTJtLTYgMEgzQTEuNSAxLjUgMCAwIDEgMS41IDEzdi0yIE00LjUgOGEzLjUgMy41IDAgMCAxIDcgMHEwIDEuOS0uNTUgMy4xIE02LjEgMTFRNi41NSA5LjUgNi41NSA4YTEuNDUgMS40NSAwIDAgMSAyLjkgMHEwIDIuMTUtLjkgNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJjdXJyZW50Q29sb3IiIHN0cm9rZS13aWR0aD0iMS4yMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9nPjwvc3ZnPg==",
     "page": {
-      "title": "Model Fingerprint Detector",
+      "title": "Model Fingerprint",
       "titles": {
-        "zh": "指纹检测",
-        "zh-TW": "指紋檢測",
-        "ja": "モデル指紋検査",
-        "de": "Modell-Fingerabdrucktest"
+        "zh": "模型指纹",
+        "zh-TW": "模型指紋",
+        "ja": "モデル指紋",
+        "de": "Modell-Fingerabdruck"
       },
       "file": "page/index.html",
       "icon": "page/scan-01.svg",
@@ -49,12 +49,12 @@
       {
         "id": "fingerprint",
         "menu": "provider",
-        "title": "Model Fingerprint Detector",
+        "title": "Model Fingerprint",
         "titles": {
-          "zh": "检测指纹",
-          "zh-TW": "檢測指紋",
-          "ja": "指紋を検査",
-          "de": "Fingerabdruck prüfen"
+          "zh": "模型指纹",
+          "zh-TW": "模型指紋",
+          "ja": "モデル指紋",
+          "de": "Modell-Fingerabdruck"
         }
       }
     ],

@@ -903,14 +903,14 @@ function App() {
         <div className="lab-brand">
           <Fingerprint size={26} weight="duotone" />
           <div>
-            {localize(t, '指纹检测', '指紋檢測', 'Model Fingerprint Detector')}
+            {localize(t, '模型指纹', '模型指紋', 'Model Fingerprint')}
             <small>v{boot?.version ?? buildVersion}</small>
           </div>
         </div>
         <nav
           ref={navThumb.ref}
           className={'segs' + (navThumb.hasThumb ? ' has-thumb' : '')}
-          aria-label={localize(t, '指纹检测视图', '指紋檢測檢視', 'Fingerprint views')}
+          aria-label={localize(t, '模型指纹视图', '模型指紋檢視', 'Model Fingerprint views')}
           role="tablist"
           onKeyDown={(e) => {
             if (
@@ -2961,7 +2961,7 @@ function About({
           </div>
           <div className="about-brand-meta">
             <div className="about-brand-title">
-              <h2>{localize(t, '指纹检测', '指紋檢測', 'Model Fingerprint Detector')}</h2>
+              <h2>{localize(t, '模型指纹', '模型指紋', 'Model Fingerprint')}</h2>
               <span className="about-pkg">magpie-model-fingerprint</span>
             </div>
             <p>

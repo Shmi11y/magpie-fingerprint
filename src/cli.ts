@@ -2,7 +2,7 @@ import { startServer } from './server';
 const argv = process.argv.slice(2);
 if (argv.includes('--help')) {
   console.log(
-    'Model Fingerprint Detector\n  bun start [--demo] [--port 4388]\nEnvironment: MAGPIE_FINGERPRINT_GATEWAY, MAGPIE_FINGERPRINT_API_KEY, MAGPIE_FINGERPRINT_DATA_DIR, MAGPIE_FINGERPRINT_BANK_SOURCE',
+    'Model Fingerprint\n  bun start [--demo] [--port 4388]\nEnvironment: MAGPIE_FINGERPRINT_GATEWAY, MAGPIE_FINGERPRINT_API_KEY, MAGPIE_FINGERPRINT_DATA_DIR, MAGPIE_FINGERPRINT_BANK_SOURCE',
   );
   process.exit(0);
 }
@@ -12,7 +12,7 @@ const service = await startServer({
   ...(at >= 0 ? { port: Number(argv[at + 1]) } : {}),
 });
 console.log(
-  `Model Fingerprint Detector: http://127.0.0.1:${service.port}${service.demo ? ' (demo; no provider requests)' : ''}`,
+  `Model Fingerprint: http://127.0.0.1:${service.port}${service.demo ? ' (demo; no provider requests)' : ''}`,
 );
 for (const event of ['SIGINT', 'SIGTERM'] as const)
   process.on(event, async () => {

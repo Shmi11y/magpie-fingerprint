@@ -8,11 +8,11 @@
 
   const messages = {
     en: {
-      title: 'Model Fingerprint Detector',
-      connecting: 'Connecting to Model Fingerprint Detector…',
+      title: 'Model Fingerprint',
+      connecting: 'Connecting to Model Fingerprint…',
       remote:
         'Upgrade Magpie for remote plugin services, or forward the service port to this computer over SSH.',
-      invalidPort: 'Invalid Model Fingerprint Detector service port.',
+      invalidPort: 'Invalid Model Fingerprint service port.',
       failed: 'Could not connect',
       fallback: 'If the page does not open, copy this address into a browser on this computer:',
       copyAddress: 'Copy address',
@@ -24,10 +24,10 @@
         'This link uses the default port, 4388. If you configured another port, replace 4388 with it.',
     },
     'zh-Hans': {
-      title: '指纹检测',
-      connecting: '正在连接指纹检测服务…',
+      title: '模型指纹',
+      connecting: '正在连接模型指纹服务…',
       remote: '请升级 Magpie 以支持远程插件服务，或将服务器的服务端口通过 SSH 转发到本机。',
-      invalidPort: '指纹检测服务端口无效。',
+      invalidPort: '模型指纹服务端口无效。',
       failed: '连接失败',
       fallback: '如果页面未打开，请将此地址复制到本机浏览器：',
       copyAddress: '复制地址',
@@ -37,10 +37,10 @@
       staticPortNote: '此链接使用默认端口 4388。如果配置了其他端口，请将 4388 替换为该端口。',
     },
     'zh-Hant': {
-      title: '指紋檢測',
-      connecting: '正在連線至指紋檢測服務…',
+      title: '模型指紋',
+      connecting: '正在連線至模型指紋服務…',
       remote: '請升級 Magpie 以支援遠端外掛服務，或透過 SSH 將伺服器的服務連接埠轉送至本機。',
-      invalidPort: '指紋檢測服務連接埠無效。',
+      invalidPort: '模型指紋服務連接埠無效。',
       failed: '連線失敗',
       fallback: '如果頁面未開啟，請將此網址複製到本機瀏覽器：',
       copyAddress: '複製網址',

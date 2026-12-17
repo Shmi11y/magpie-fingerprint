@@ -1395,7 +1395,7 @@ export async function startServer(input: Options = {}) {
               const body = JSON.parse(await boundedText(req, 4096)) as { url?: string } | null;
               const targetUrl = typeof body?.url === 'string' ? body.url.trim() : '';
               const res = await sendWebhook(targetUrl, {
-                title: 'Magpie 指纹检测 · 测试推送',
+                title: 'Magpie 模型指纹 · 测试推送',
                 body: '这是一条来自 Magpie Model Fingerprint 的状态推送测试消息。',
               });
               response = json(res, res.ok ? 200 : 400);

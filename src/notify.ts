@@ -82,7 +82,7 @@ export function buildChangeNotification(job: Job, changesOverride?: StatusChange
   });
   if (changes.length > 10) lines.push(`… 另有 ${changes.length - 10} 条变化`);
   return {
-    title: `Magpie 指纹检测 · ${changes.length} 个账号状态变化`,
+    title: `Magpie 模型指纹 · ${changes.length} 个账号状态变化`,
     body: lines.join('\n') || '检测到账号状态更新',
     changes: changes.map((c) => {
       const r = byId.get(c.resultId);
