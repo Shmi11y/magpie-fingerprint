@@ -1,6 +1,6 @@
 {
   "name": "magpie-model-fingerprint",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "Magpie 模型指纹 (Model Fingerprint) · 账号降智与限流检测、实时 5h/7d 额度条、全模式直通打标、Codex 彩色备注/排序/自动隔离、稳定度统计、防风控节流与 Webhook 推送",
   "type": "module",
   "license": "MIT",
@@ -41,13 +41,13 @@
       "file": "page/index.html",
       "icon": "page/scan-01.svg",
       "service": {
-        "port": 4388,
+        "port": 4389,
         "option": "port"
       }
     },
     "actions": [
       {
-        "id": "fingerprint",
+        "id": "model-fingerprint",
         "menu": "provider",
         "title": "Model Fingerprint",
         "titles": {
@@ -59,7 +59,7 @@
       }
     ],
     "options": {
-      "port": 4388
+      "port": 4389
     },
     "permissions": []
   },

@@ -1,10 +1,15 @@
 import { expect, test } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { DEFAULT_PORT, migrateLegacyDataDir, options } from '../src/config';
 import { demoAccounts, demoHistory, demoModels } from '../src/demo';
 import { createJob, runJob } from '../src/detector';
 import { poolStabilityReport } from '../src/health';
 import { readPolicy } from '../src/monitor-policy';
 import { defaultSettings, readSettings } from '../src/run-settings';
+import { serviceIdentity } from '../src/service-identity';
 import type { Account, Job } from '../src/types';
 import { addAccountVerdicts } from '../src/verdict';
 import { AccountVerdicts } from '../web/account-verdict';
@@ -163,4 +168,37 @@ test('Overview renders slimmed More menu, star-pin action, and one-click default
   expect(html).toContain('更多');
   expect(html).toContain('星标置顶');
   expect(html).toContain(demoModels[0].id);
+});
+
+test('coexistence isolation uses port 4389, isolated model-fingerprint dataDir, distinct app identity, and one-time legacy migration', async () => {
+  const opt = options({});
+  expect(DEFAULT_PORT).toBe(4389);
+  expect(opt.port).toBe(4389);
+  expect(opt.dataDir.endsWith('model-fingerprint')).toBe(true);
+  expect(serviceIdentity({ dataDir: tmpdir() }).app).toBe('magpie-model-fingerprint');
+
+  const root = await mkdtemp(join(tmpdir(), 'fp-migrate-'));
+  try {
+    const legacy = join(root, 'fingerprint');
+    const target = join(root, 'model-fingerprint');
+    await mkdir(join(legacy, 'jobs'), { recursive: true });
+    await writeFile(join(legacy, 'account-badges.json'), '[["k",{"badge":"normal"}]]', 'utf8');
+    await writeFile(join(legacy, 'jobs', 'j1.json'), '{"id":"j1"}', 'utf8');
+
+    expect(await migrateLegacyDataDir(target, legacy)).toBe(true);
+    expect(await readFile(join(target, 'account-badges.json'), 'utf8')).toBe(
+      '[["k",{"badge":"normal"}]]',
+    );
+    expect(await readFile(join(target, 'jobs', 'j1.json'), 'utf8')).toBe('{"id":"j1"}');
+    // Original legacy dir remains untouched for side-by-side coexistence.
+    expect(await readFile(join(legacy, 'account-badges.json'), 'utf8')).toBe(
+      '[["k",{"badge":"normal"}]]',
+    );
+    // Second run is a no-op because target already exists.
+    await writeFile(join(target, 'account-badges.json'), '[]', 'utf8');
+    expect(await migrateLegacyDataDir(target, legacy)).toBe(false);
+    expect(await readFile(join(target, 'account-badges.json'), 'utf8')).toBe('[]');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

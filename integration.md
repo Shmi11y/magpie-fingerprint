@@ -3,7 +3,7 @@
 ## Plugin contract
 
 The package is a Magpie page plugin. Its manifest declares `page.file` as
-`page/index.html`, a local service on port `4388` (configurable through the
+`page/index.html`, a local service on port `4389` (configurable through the
 `port` option), and one provider-menu action named `fingerprint`. Magpie sends
 the action as `{ id, provider: { id, name } }` to the page frame. The page boot
 document captures this event before navigating to the service, so the selected
@@ -36,7 +36,7 @@ page loading errors to identify its cause.
 
 If the launcher scripts cannot load at all, static HTML attempts to open the
 default loopback service after six seconds and also shows a manual recovery
-link. This path cannot read plugin options: change `4388` in the link if you
+link. This path cannot read plugin options: change `4389` in the link if you
 configured another port. When `boot.js` does load, it cancels this static
 navigation before waiting for the bridge, so a slow handshake cannot override
 a custom port or Magpie's remote service URL.

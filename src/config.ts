@@ -1,5 +1,7 @@
+import { access, cp, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+export const DEFAULT_PORT = 4389;
 export interface Options {
   syncAliases?: boolean;
   port?: number;
@@ -31,7 +33,7 @@ export function options(
     throw new Error(
       'Gateway must be an HTTP(S) origin without credentials, path, query or fragment.',
     );
-  const port = input.port ?? Number(process.env.MAGPIE_FINGERPRINT_PORT || 4388);
+  const port = input.port ?? Number(process.env.MAGPIE_FINGERPRINT_PORT || DEFAULT_PORT);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid service port.');
   return {
     syncAliases: input.syncAliases === true,
@@ -41,9 +43,44 @@ export function options(
     dataDir:
       input.dataDir ||
       process.env.MAGPIE_FINGERPRINT_DATA_DIR ||
-      join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'magpie', 'fingerprint'),
+      join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'magpie', 'model-fingerprint'),
     bankSource: input.bankSource || process.env.MAGPIE_FINGERPRINT_BANK_SOURCE,
     demo: input.demo ?? false,
     uiDir: input.uiDir,
   };
+}
+
+/** One-time non-destructive copy from legacy ~/.config/magpie/fingerprint into isolated model-fingerprint/. */
+export async function migrateLegacyDataDir(
+  targetDir: string,
+  legacyDir = join(dirname(targetDir), 'fingerprint'),
+): Promise<boolean> {
+  if (targetDir === legacyDir) return false;
+  try {
+    await access(targetDir);
+    return false;
+  } catch {}
+  try {
+    await access(legacyDir);
+  } catch {
+    return false;
+  }
+  await mkdir(targetDir, { recursive: true, mode: 0o700 });
+  const entries = [
+    'jobs',
+    'account-badges.json',
+    'presets.json',
+    'request-counts.json',
+    'reference.bin',
+  ];
+  let copied = false;
+  for (const name of entries) {
+    try {
+      const src = join(legacyDir, name);
+      await access(src);
+      await cp(src, join(targetDir, name), { recursive: true, errorOnExist: false });
+      copied = true;
+    } catch {}
+  }
+  return copied;
 }

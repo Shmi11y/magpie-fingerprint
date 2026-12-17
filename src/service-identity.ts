@@ -95,7 +95,7 @@ export function serviceIdentity(input: Options = {}) {
     uiDir: opt.uiDir ? resolve(opt.uiDir) : null,
   };
   return {
-    app: 'magpie-fingerprint',
+    app: 'magpie-model-fingerprint',
     protocol: 6,
     version: VERSION,
     // HMAC keeps the public digest from being an offline API-key oracle while

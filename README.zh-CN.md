@@ -16,7 +16,7 @@
 
 ## 安装
 
-> 需要支持 `page.service` 的当前 Magpie 版本和 Bun 1.4.2+。如果之前装过原版 `magpie-fingerprint`，请先停用或卸载原版，避免端口 `4388` 冲突。
+> 需要支持 `page.service` 的当前 Magpie 版本和 Bun 1.4.2+。本插件使用独立默认端口 `4389` 与独立数据目录（`~/.config/magpie/model-fingerprint`），**可与原版 `magpie-fingerprint` 同时开启共存**，互不冲突。
 
 ### 方式一：在 Magpie 插件页搜索安装（推荐）
 
@@ -156,7 +156,7 @@ bun start
 
 `rebuild` 在隔离副本中使用 `--frozen-lockfile --ignore-scripts` 安装，完成类型检查、测试和构建，再复制 `dist/` 回来并清理临时目录，避免 Bun 使用父级 monorepo 的 workspace 配置。
 
-页面服务默认监听 `4388`，通过 `http://127.0.0.1:3425` 使用 Magpie 网关。打开页面时自动检查指纹参考库，页面持续打开时每 24 小时检查一次。发现新版后在后台下载并安装，没有缓存时自动下载初始快照。检查或下载失败时继续使用可用的旧缓存，也可以在「关于」页点击「检查更新」立即重试。
+页面服务默认监听 `4389`，通过 `http://127.0.0.1:3425` 使用 Magpie 网关。打开页面时自动检查指纹参考库，页面持续打开时每 24 小时检查一次。发现新版后在后台下载并安装，没有缓存时自动下载初始快照。检查或下载失败时继续使用可用的旧缓存，也可以在「关于」页点击「检查更新」立即重试。
 
 主源为 `https://lm.ikale.io/data/`，备用源为 `https://cdn.jsdmirror.com/npm/lmfpd-data@latest/`。这些站点会看到客户端 IP，检查和下载请求均不携带提供商凭证、模型标识、提示词或回答。手动检测和已启用的自动监测会通过网关发送采样提示。网关认证、`magpie web`、环境变量和离线数据源见 [integration.md](integration.md)。
 

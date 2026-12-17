@@ -7,7 +7,7 @@ import {
   parseNumbers,
   type Detector,
 } from '../vendor/lmfpd-sdk/index.js';
-import { options, type Options } from './config';
+import { migrateLegacyDataDir, options, type Options } from './config';
 import { setCodexCustomRemark, syncAliases, syncCodexOrder, syncManualAlias } from './aliases';
 import {
   buildChangeNotification,
@@ -91,6 +91,9 @@ type SampleTicket = {
 
 export async function startServer(input: Options = {}) {
   const opt = options(input);
+  if (!input.dataDir && !process.env.MAGPIE_FINGERPRINT_DATA_DIR && !opt.demo) {
+    await migrateLegacyDataDir(opt.dataDir).catch(() => {});
+  }
   const budget = new RequestBudget(
     join(opt.dataDir, opt.demo ? 'demo-request-counts.json' : 'request-counts.json'),
   );

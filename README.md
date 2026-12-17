@@ -20,7 +20,7 @@ for investigation, not proof of model identity.
 
 ## Install
 
-> Requires a current Magpie release with `page.service` support and Bun 1.4.2+. If you previously installed the original `magpie-fingerprint` plugin, disable or remove it first to avoid port `4388` conflicts.
+> Requires a current Magpie release with `page.service` support and Bun 1.4.2+. Uses its own default port (`4389`) and isolated data directory (`~/.config/magpie/model-fingerprint`), so it can run side-by-side with the original `magpie-fingerprint` plugin without conflicts.
 
 ### Option 1: Install from Magpie Plugins UI (Recommended)
 
@@ -156,7 +156,7 @@ on completion. In a standalone copy of this package, `bun install
 --frozen-lockfile --registry https://registry.npmjs.org` and `bun run check`
 produce the same build.
 
-The plugin page service listens on `4388` by default and uses Magpie's gateway
+The plugin page service listens on `4389` by default and uses Magpie's gateway
 at `http://127.0.0.1:3425`. The service checks the reference catalog when the
 page opens and every 24 hours while it stays open. If the remote detector
 version changed, the plugin downloads and installs the new snapshot in the
